@@ -209,6 +209,54 @@ fn copilot_session_follows_appends_and_liveness() {
 }
 
 #[test]
+fn copilot_cost_backfills_the_skipped_middle_and_tails_new_usage() {
+    let setup = Setup::new("copilot-cost");
+    let events = setup.copilot_dir(VSCODE_ID).join("events.jsonl");
+    let now = parse_iso("2025-11-24T16:01:00Z").unwrap();
+    append(
+        &events,
+        "{\"type\":\"session.start\",\"timestamp\":\"2025-11-24T16:00:00Z\"}\n",
+    );
+    append(
+        &events,
+        &format!("{{\"padding\":\"{}\"}}\n", "x".repeat(70 * 1024)),
+    );
+    let usage = |sequence: u64, total: u64, padding: usize| {
+        serde_json::json!({
+            "type": "session.usage_record",
+            "timestamp": "2025-11-24T16:00:50Z",
+            "data": {"usage": {
+                "accounting": {"sourceSessionId": VSCODE_ID, "sequence": sequence},
+                "aiCreditsStatus": "complete",
+                "copilotUsage": {"totalNanoAiu": total}
+            }},
+            "padding": "x".repeat(padding)
+        })
+        .to_string()
+    };
+    append(&events, &(usage(1, 200, 0) + "\n"));
+    // This usage record straddles the tail boundary.
+    append(&events, &(usage(2, 100, 260 * 1024) + "\n"));
+    append(&events, &(usage(3, 10, 0) + "\n"));
+    let mut engine = setup.engine();
+    engine.start(now);
+    let k = key(Runtime::Copilot, VSCODE_ID);
+    let cost = |e: &Engine| e.model.row(&k, &e.model.sessions[&k], now).cost.nano_aiu;
+    assert_eq!(cost(&engine), Some(310));
+
+    append(&events, &usage(4, 5, 0));
+    engine.poll(now + 3.0);
+    assert_eq!(cost(&engine), Some(310));
+    append(&events, "\n");
+    engine.poll(now + 6.0);
+    assert_eq!(cost(&engine), Some(315));
+
+    std::fs::write(&events, usage(1, 20, 0) + "\n").unwrap();
+    engine.poll(now + 9.0);
+    assert_eq!(cost(&engine), Some(20));
+}
+
+#[test]
 fn leftover_hold_after_a_hard_kill_is_not_live() {
     let setup = Setup::new("leftover");
     copy_copilot_fixture(

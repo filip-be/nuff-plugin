@@ -3,16 +3,114 @@
 //! data` is assumed; everything else is read tolerantly.
 //!
 //! Events with an envelope `agentId` or a `data.parentToolCallId` belong to a
-//! subagent: they only feed the subagent count, except permission and
-//! `ask_user` prompts, which wait for the user whoever asked.
+//! subagent: they do not update main-thread state, but their usage and prompts
+//! still belong to the session.
 
 use crate::model::{Sig, State};
 use crate::util::{self, short};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Re-check delay before a provisional (disk-only) Done raises its alert.
 pub const PROVISIONAL_DONE_DELAY: f64 = 3.0;
+
+pub(crate) const COST_RECORDS: &[&str] = &[
+    "\"session.usage_record\"",
+    "\"session.usage_checkpoint\"",
+    "\"session.shutdown\"",
+];
+
+#[derive(Debug, Clone, Default)]
+struct UsageCost {
+    reported: Option<u64>,
+    covered: HashMap<String, u64>,
+    pending: HashMap<String, BTreeMap<u64, Option<u64>>>,
+    unidentified: bool,
+}
+
+impl UsageCost {
+    fn record(&mut self, data: &Value) {
+        let usage = &data["usage"];
+        let accounting = &usage["accounting"];
+        let (Some(source), Some(sequence)) = (
+            util::s(accounting, "sourceSessionId").filter(|s| !s.is_empty()),
+            util::u(accounting, "sequence").filter(|&n| n > 0),
+        ) else {
+            self.unidentified = true;
+            return;
+        };
+        if self.covered.get(source).is_some_and(|&n| sequence <= n) {
+            return;
+        }
+        let amount = match util::s(usage, "aiCreditsStatus") {
+            Some("complete") => util::u(&usage["copilotUsage"], "totalNanoAiu"),
+            _ => None,
+        };
+        self.pending
+            .entry(source.to_string())
+            .or_default()
+            .entry(sequence)
+            .and_modify(|previous| {
+                if *previous != amount {
+                    *previous = None;
+                }
+            })
+            .or_insert(amount);
+    }
+
+    fn checkpoint(&mut self, data: &Value) {
+        let Some(total) = util::u(data, "totalNanoAiu") else {
+            return;
+        };
+        self.reported = Some(total);
+        self.unidentified = false;
+        let watermarks = data["usageAccountingWatermarks"]
+            .as_object()
+            .filter(|m| m.values().all(Value::is_u64));
+        if let Some(watermarks) = watermarks {
+            for (source, sequence) in watermarks {
+                if let Some(sequence) = sequence.as_u64() {
+                    let covered = self.covered.entry(source.clone()).or_default();
+                    *covered = (*covered).max(sequence);
+                }
+            }
+            self.pending.retain(|source, requests| {
+                if let Some(&covered) = self.covered.get(source) {
+                    requests.retain(|&sequence, _| sequence > covered);
+                }
+                !requests.is_empty()
+            });
+        } else {
+            // Older snapshots cover the usage records before them in file order.
+            for (source, requests) in self.pending.drain() {
+                if let Some((&last, _)) = requests.last_key_value() {
+                    self.covered.insert(source, last);
+                }
+            }
+        }
+    }
+
+    fn total(&self) -> Option<u64> {
+        if self.unidentified {
+            return self.reported;
+        }
+        let mut total = self.reported;
+        for (source, requests) in &self.pending {
+            let mut last = self.covered.get(source).copied().unwrap_or(0);
+            for (&sequence, &amount) in requests {
+                if last.checked_add(1) != Some(sequence) {
+                    return self.reported;
+                }
+                let Some(sum) = amount.and_then(|n| total.unwrap_or(0).checked_add(n)) else {
+                    return self.reported;
+                };
+                total = Some(sum);
+                last = sequence;
+            }
+        }
+        total
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct CacheEntry {
@@ -47,8 +145,7 @@ pub struct CopilotLog {
     pub checkpoint_t: Option<f64>,
     /// Per model, from the newest `session.usage_checkpoint`.
     pub cache_state: HashMap<String, CacheEntry>,
-    /// GitHub AI credits used so far, in billionths (`totalNanoAiu`).
-    pub nano_aiu: Option<u64>,
+    cost: UsageCost,
     pub last_write_t: Option<f64>,
     pub sig: Option<Sig>,
     open_tools: Vec<(String, String)>,
@@ -72,6 +169,32 @@ impl CopilotLog {
     pub fn apply_line(&mut self, line: &str) {
         if let Ok(v) = serde_json::from_str::<Value>(line) {
             self.apply(&v);
+        }
+    }
+
+    pub(crate) fn apply_cost_line(&mut self, line: &str) {
+        if let Ok(v) = serde_json::from_str::<Value>(line) {
+            let data = &v["data"];
+            self.apply_cost(
+                util::s(&v, "type").unwrap_or(""),
+                data,
+                is_subagent(&v, data),
+            );
+        }
+    }
+
+    /// GitHub AI credits used so far, in billionths, including subagents.
+    pub fn nano_aiu(&self) -> Option<u64> {
+        self.cost.total()
+    }
+
+    fn apply_cost(&mut self, kind: &str, data: &Value, sub: bool) {
+        match kind {
+            "session.usage_record" => self.cost.record(data),
+            "session.usage_checkpoint" | "session.shutdown" if !sub => {
+                self.cost.checkpoint(data);
+            }
+            _ => {}
         }
     }
 
@@ -151,6 +274,7 @@ impl CopilotLog {
             self.last_write_t = Some(self.last_write_t.map_or(t, |x| x.max(t)));
         }
         let sub = is_subagent(v, data);
+        self.apply_cost(kind, data, sub);
 
         // Thread-independent: subagent lifecycle and user prompts.
         match kind {
@@ -338,7 +462,6 @@ impl CopilotLog {
             }
             "session.usage_checkpoint" => {
                 self.checkpoint_t = t.or(self.checkpoint_t);
-                self.read_cost(data);
                 if let Some(arr) = data.get("modelCacheState").and_then(Value::as_array) {
                     for e in arr {
                         if let Some(id) = util::s(e, "modelId") {
@@ -377,7 +500,6 @@ impl CopilotLog {
                 }
             }
             "session.shutdown" => {
-                self.read_cost(data);
                 if self.context_tokens.is_none()
                     && let Some(c) = util::u(data, "currentTokens")
                 {
@@ -392,12 +514,6 @@ impl CopilotLog {
                 }
             }
             _ => {}
-        }
-    }
-
-    fn read_cost(&mut self, data: &Value) {
-        if let Some(n) = util::u(data, "totalNanoAiu") {
-            self.nano_aiu = Some(n);
         }
     }
 
@@ -590,7 +706,7 @@ mod tests {
         assert_eq!(log.context_tokens, Some(22474 + 22379 + 92));
         assert!(!log.context_approx);
         assert_eq!(log.subagents(), 0);
-        assert_eq!(log.nano_aiu, Some(6657742000));
+        assert_eq!(log.nano_aiu(), Some(6657742000));
         // Checkpoint is newer than the last request: its expiry wins.
         let ttl = log.cache_state.get("gpt-6.1-sol").unwrap().ttl;
         assert_eq!(ttl, Some(1800.0));
@@ -600,6 +716,75 @@ mod tests {
             label(ws.client_name.as_deref(), None, false),
             "Copilot · VS Code"
         );
+    }
+
+    fn usage(source: &str, sequence: u64, nano: Option<u64>) -> Value {
+        let mut event = serde_json::json!({
+            "type": "session.usage_record",
+            "data": {
+                "apiCallIdFromUsageId": "repeated-in-log",
+                "usage": {
+                    "accounting": {"sourceSessionId": source, "sequence": sequence},
+                    "model": "gpt-6.2-sol",
+                    "inputTokens": 21,
+                    "aiCreditsStatus": if nano.is_some() { "complete" } else { "unavailable" },
+                    "copilotUsage": {"totalNanoAiu": nano},
+                    "cost": 123.0
+                }
+            }
+        });
+        if source == "child" {
+            event["agentId"] = serde_json::json!("subagent");
+            event["data"]["usage"]["model"] = serde_json::json!("claude-haiku-5.5");
+        }
+        event
+    }
+
+    #[test]
+    fn live_cost_includes_subagents_and_reconciles_checkpoints() {
+        let mut log = CopilotLog::new();
+        let main = usage("main", 1, Some(100));
+        let child = usage("child", 1, Some(30));
+        log.apply(&main);
+        log.apply(&child);
+        log.apply(&child);
+        assert_eq!(log.nano_aiu(), Some(130));
+        assert_eq!(log.model.as_deref(), Some("gpt-6.2-sol"));
+
+        log.apply(&usage("main", 2, Some(70)));
+        log.apply(&ev(
+            "session.usage_checkpoint",
+            "10",
+            r#"{"totalNanoAiu":135,"usageAccountingWatermarks":{"main":1,"child":1}}"#,
+        ));
+        assert_eq!(log.nano_aiu(), Some(205));
+
+        log.apply(&ev("session.shutdown", "20", r#"{"totalNanoAiu":205}"#));
+        log.apply(&ev("session.resume", "30", "{}"));
+        log.apply(&usage("main", 2, Some(70)));
+        log.apply(&usage("child", 2, Some(10)));
+        assert_eq!(log.nano_aiu(), Some(215));
+    }
+
+    #[test]
+    fn incomplete_usage_keeps_the_last_reported_cost() {
+        let mut log = CopilotLog::new();
+        log.apply(&usage("main", 1, Some(0)));
+        assert_eq!(log.nano_aiu(), Some(0));
+        log.apply(&usage("main", 2, None));
+        assert_eq!(log.nano_aiu(), None);
+
+        log.apply(&ev(
+            "session.usage_checkpoint",
+            "10",
+            r#"{"totalNanoAiu":5}"#,
+        ));
+        log.apply(&usage("main", 4, Some(7)));
+        assert_eq!(log.nano_aiu(), Some(5));
+        log.apply(&usage("main", 3, Some(3)));
+        assert_eq!(log.nano_aiu(), Some(15));
+        log.apply(&usage("main", 4, Some(8)));
+        assert_eq!(log.nano_aiu(), Some(5));
     }
 
     #[test]

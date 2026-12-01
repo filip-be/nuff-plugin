@@ -566,7 +566,7 @@ impl Model {
                     r.context_approx = l.context_approx;
                     r.model = l.model.clone();
                     r.effort = l.effort.clone();
-                    r.cost.nano_aiu = l.nano_aiu;
+                    r.cost.nano_aiu = l.nano_aiu();
                     r.last_prompt = l.last_prompt.clone();
                     r.permission_mode = l.permission_mode.clone();
                     r.cache_expires = l.cache_expires();

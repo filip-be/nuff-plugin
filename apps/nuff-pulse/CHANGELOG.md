@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Copilot session cost updates as AI credits are recorded, including credits used by subagents. Saved totals still reconcile the running amount.
+
 ## 1.1.0
 
 - Zoom: Ctrl+mouse wheel over the bar or the app window makes text and windows bigger or smaller (50–300 %, remembered as `zoom` in the settings file); a bar in the right half of its monitor grows to the left.

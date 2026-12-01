@@ -3,7 +3,7 @@
 //! housekeeping every hour.
 
 use crate::claude::{ClaudeLog, ClaudeStatus};
-use crate::copilot::{CopilotLog, LockProcess, Workspace};
+use crate::copilot::{COST_RECORDS, CopilotLog, LockProcess, Workspace};
 use crate::model::{ACTIVE_WINDOW, Liveness, Model, Origin, Runtime, SessionKey, State};
 use crate::procs::{Hold, Probe, SystemProbe};
 use crate::pulse::{self, HookState};
@@ -392,6 +392,7 @@ impl Engine {
                     }
                     let log = s.copilot.get_or_insert_with(CopilotLog::new);
                     chunk.head.iter().for_each(|l| log.apply_line(l));
+                    chunk.middle.iter().for_each(|l| log.apply_cost_line(l));
                     if chunk.skipped {
                         log.forget_open();
                     }
@@ -484,7 +485,12 @@ impl Engine {
             .or_insert_with(|| Tracked {
                 root,
                 fref: fref.clone(),
-                tailer: Some(Tailer::with_anchors(path, anchors(fref))),
+                tailer: Some(
+                    Tailer::with_anchors(path, anchors(fref)).with_history(match fref {
+                        FileRef::CopilotEvents(_) => COST_RECORDS,
+                        _ => &[],
+                    }),
+                ),
                 stamp: None,
             });
         let chunk = t.tailer.as_mut()?.read().ok()?;
