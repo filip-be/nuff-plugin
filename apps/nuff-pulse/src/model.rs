@@ -86,8 +86,8 @@ pub struct Session {
     pub hooks: HookState,
     /// Claude: the running cost nuff-pulse-cc's Cost File reports.
     pub live_cost: Option<LiveCost>,
-    /// The root `live_cost` was read from.
-    pub live_cost_root: Option<usize>,
+    /// The Cost File `live_cost` was read from.
+    pub live_cost_path: Option<std::path::PathBuf>,
     pub live: Liveness,
     pub live_t: f64,
     /// Copilot: pid of the live `inuse.<pid>.hold` and its process.

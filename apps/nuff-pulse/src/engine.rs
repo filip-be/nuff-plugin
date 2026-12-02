@@ -439,12 +439,12 @@ impl Engine {
                     // file's newest content always wins (a clock set back).
                     Some(cost) => {
                         let s = self.model.session(key);
-                        let take = s.live_cost_root == Some(root)
+                        let take = s.live_cost_path.as_deref() == Some(path)
                             || s.live_cost.is_none_or(|c| cost.t >= c.t);
                         let changed = take && s.live_cost != Some(cost);
                         if take {
                             s.live_cost = Some(cost);
-                            s.live_cost_root = Some(root);
+                            s.live_cost_path = Some(path.to_path_buf());
                         }
                         changed
                     }
