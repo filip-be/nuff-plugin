@@ -1,7 +1,7 @@
 {
     "name": "nuff-pulse-cc",
-    "version": "1.0.0",
-    "description": "Claude Code only: hooks that record each session's state (working, needs you, done, error, ended) to a local file for the nuff-pulse widget.",
+    "version": "1.0.1",
+    "description": "Claude Code only: hooks that record each session's state (working, needs you, done, error, ended) and running cost to local files for the nuff-pulse widget.",
     "author": {
         "name": "filip-be"
     },

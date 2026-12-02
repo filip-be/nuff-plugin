@@ -10,7 +10,7 @@ pub enum RootKind {
     Claude,
     /// `~/.copilot`: `session-state/<id>/{events.jsonl,workspace.yaml,inuse.<pid>.hold}`.
     Copilot,
-    /// `~/.nuff-pulse`: `sessions/<runtime>-<id>.hooks.jsonl`.
+    /// `~/.nuff-pulse`: `sessions/<runtime>-<id>.hooks.jsonl`, `sessions/claude-<id>.cost.json`.
     Pulse,
 }
 
@@ -32,6 +32,8 @@ pub enum FileRef {
     /// `inuse.<pid>.lock` or `inuse.<pid>.hold` of a session.
     CopilotLock(String),
     Pulse(Runtime, String),
+    /// nuff-pulse-cc's Cost File of a Claude session.
+    PulseCost(String),
 }
 
 impl FileRef {
@@ -123,10 +125,10 @@ pub fn classify(root: &Root, path: &Path) -> Option<FileRef> {
                 _ => None,
             }
         }
-        (RootKind::Pulse, ["sessions", file]) => {
-            let (rt, id) = pulse::parse_file_name(file)?;
-            Some(FileRef::Pulse(rt, id))
-        }
+        (RootKind::Pulse, ["sessions", file]) => match pulse::parse_file_name(file) {
+            Some((rt, id)) => Some(FileRef::Pulse(rt, id)),
+            None => pulse::parse_cost_file_name(file).map(FileRef::PulseCost),
+        },
         _ => None,
     }
 }
@@ -254,6 +256,14 @@ mod tests {
             classify(&p, Path::new("/r/sessions/copilot-ab-1.hooks.jsonl")),
             Some(FileRef::Pulse(Runtime::Copilot, "ab-1".into()))
         );
+        assert_eq!(
+            classify(&p, Path::new("/r/sessions/claude-ab-1.cost.json")),
+            Some(FileRef::PulseCost("ab-1".into()))
+        );
+        assert_eq!(
+            classify(&p, Path::new("/r/sessions/claude-ab-1.cost.tmp")),
+            None
+        );
         assert_eq!(lock_pid("inuse.12.lock"), Some(12));
         assert_eq!(lock_pid("inuse.x.lock"), None);
     }
@@ -274,6 +284,7 @@ mod tests {
         mk("k/session-state/ab-1/workspace.yaml");
         mk("k/session-state/ab-1/session.db");
         mk("p/sessions/copilot-ab-1.hooks.jsonl");
+        mk("p/sessions/claude-cd-2.cost.json");
         for poll in [false, true] {
             let r = |kind, dir: &str| Root {
                 kind,
@@ -306,7 +317,10 @@ mod tests {
             );
             assert_eq!(
                 names(r(RootKind::Pulse, "p")),
-                vec![FileRef::Pulse(Runtime::Copilot, "ab-1".into())]
+                vec![
+                    FileRef::Pulse(Runtime::Copilot, "ab-1".into()),
+                    FileRef::PulseCost("cd-2".into())
+                ]
             );
         }
         let _ = std::fs::remove_dir_all(&base);

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1
+
+- Copilot session cost updates as AI credits are recorded, including credits used by subagents. Saved totals still reconcile the running amount.
+- Claude session cost updates while the session runs, from the Cost File that `nuff-pulse-cc` 1.0.1 writes (`~/.nuff-pulse/sessions/claude-<id>.cost.json`). Before, it appeared only once the session's process exited. Housekeeping deletes a Cost File with its session's Pulse File.
+
 ## 1.1.0
 
 - Zoom: Ctrl+mouse wheel over the bar or the app window makes text and windows bigger or smaller (50–300 %, remembered as `zoom` in the settings file); a bar in the right half of its monitor grows to the left.

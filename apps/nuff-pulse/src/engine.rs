@@ -3,7 +3,7 @@
 //! housekeeping every hour.
 
 use crate::claude::{ClaudeLog, ClaudeStatus};
-use crate::copilot::{CopilotLog, LockProcess, Workspace};
+use crate::copilot::{COST_RECORDS, CopilotLog, LockProcess, Workspace};
 use crate::model::{ACTIVE_WINDOW, Liveness, Model, Origin, Runtime, SessionKey, State};
 use crate::procs::{Hold, Probe, SystemProbe};
 use crate::pulse::{self, HookState};
@@ -392,6 +392,7 @@ impl Engine {
                     }
                     let log = s.copilot.get_or_insert_with(CopilotLog::new);
                     chunk.head.iter().for_each(|l| log.apply_line(l));
+                    chunk.middle.iter().for_each(|l| log.apply_cost_line(l));
                     if chunk.skipped {
                         log.forget_open();
                     }
@@ -425,6 +426,30 @@ impl Engine {
                     s.note_state();
                     any
                 })
+            }
+            FileRef::PulseCost(id) => {
+                let key = self.key(root, Runtime::Claude, id);
+                // A file caught mid-write does not parse: the last cost stays.
+                match self
+                    .read_whole(root, path, &fref)
+                    .and_then(|t| pulse::parse_cost(&t, id))
+                {
+                    // Another root's copy of the same session's file can be
+                    // older: across roots the newest write wins. The same
+                    // file's newest content always wins (a clock set back).
+                    Some(cost) => {
+                        let s = self.model.session(key);
+                        let take = s.live_cost_path.as_deref() == Some(path)
+                            || s.live_cost.is_none_or(|c| cost.t >= c.t);
+                        let changed = take && s.live_cost != Some(cost);
+                        if take {
+                            s.live_cost = Some(cost);
+                            s.live_cost_path = Some(path.to_path_buf());
+                        }
+                        changed
+                    }
+                    None => false,
+                }
             }
             FileRef::CopilotWorkspace(id) => {
                 let key = self.key(root, Runtime::Copilot, id);
@@ -484,7 +509,12 @@ impl Engine {
             .or_insert_with(|| Tracked {
                 root,
                 fref: fref.clone(),
-                tailer: Some(Tailer::with_anchors(path, anchors(fref))),
+                tailer: Some(
+                    Tailer::with_anchors(path, anchors(fref)).with_history(match fref {
+                        FileRef::CopilotEvents(_) => COST_RECORDS,
+                        _ => &[],
+                    }),
+                ),
                 stamp: None,
             });
         let chunk = t.tailer.as_mut()?.read().ok()?;
@@ -579,17 +609,24 @@ impl Engine {
             let dir = root.path.join("sessions");
             for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
                 let path = entry.path();
-                if pulse::parse_file_name(&entry.file_name().to_string_lossy()).is_none() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                // A Cost File goes with its session's Pulse File: once that one
+                // says ended or is gone.
+                let ended = if pulse::parse_file_name(&name).is_some() {
+                    pulse_file_ended(&path)
+                } else if let Some(id) = pulse::parse_cost_file_name(&name) {
+                    let hooks = dir.join(format!("claude-{id}.hooks.jsonl"));
+                    !hooks.exists() || pulse_file_ended(&hooks)
+                } else {
                     continue;
-                }
+                };
                 let mtime = entry
                     .metadata()
                     .and_then(|m| m.modified())
                     .map(util::unix)
                     .unwrap_or(now);
                 let age = now - mtime;
-                let expired =
-                    age > PULSE_STALE_TTL || (age > PULSE_ENDED_TTL && pulse_file_ended(&path));
+                let expired = age > PULSE_STALE_TTL || (age > PULSE_ENDED_TTL && ended);
                 if expired && std::fs::remove_file(&path).is_ok() {
                     self.files.remove(&path);
                 }
@@ -609,7 +646,7 @@ impl Engine {
             self.files.retain(|_, t| {
                 let origin = roots[t.root].origin.clone();
                 match &t.fref {
-                    FileRef::ClaudeTranscript(id) => {
+                    FileRef::ClaudeTranscript(id) | FileRef::PulseCost(id) => {
                         alive.contains(&(Runtime::Claude, origin, id.clone()))
                     }
                     FileRef::CopilotEvents(id)
@@ -629,7 +666,7 @@ impl Engine {
 /// The session a file belongs to (status files name theirs inside).
 fn file_key(fref: &FileRef, origin: &Origin) -> Option<SessionKey> {
     let (runtime, id) = match fref {
-        FileRef::ClaudeTranscript(id) => (Runtime::Claude, id),
+        FileRef::ClaudeTranscript(id) | FileRef::PulseCost(id) => (Runtime::Claude, id),
         FileRef::CopilotEvents(id) | FileRef::CopilotWorkspace(id) | FileRef::CopilotLock(id) => {
             (Runtime::Copilot, id)
         }

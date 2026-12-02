@@ -1,8 +1,8 @@
 # nuff-pulse-cc
 
-Hooks for **Claude Code only** that record each session's state to a local file: working, needs you, done, error or ended. They use Claude Code's hook format and do not run in other agents.
+Hooks for **Claude Code only** that record each session's state to a local file (working, needs you, done, error or ended) and, while the session runs, its cost so far to a second one. They use Claude Code's hook formats and do not run in other agents.
 
-The plugin only writes the file. The reader is the **nuff-pulse** widget, a small Windows app that lists your active agent sessions; get it from the [nuff-plugin releases](https://github.com/filip-be/nuff-plugin/releases) (tags `apps/nuff-pulse/v*`). Any other tool may read the file too: its format is documented below.
+The plugin only writes the files. The reader is the **nuff-pulse** widget, a small Windows app that lists your active agent sessions; get it from the [nuff-plugin releases](https://github.com/filip-be/nuff-plugin/releases) (tags `apps/nuff-pulse/v*`). Any other tool may read the files too: their formats are documented below.
 
 ## Terms
 
@@ -10,6 +10,8 @@ The plugin only writes the file. The reader is the **nuff-pulse** widget, a smal
 - **Pulse File** — `~/.nuff-pulse/sessions/claude-<session_id>.hooks.jsonl` (`%USERPROFILE%\.nuff-pulse\sessions\…` on Windows; inside WSL, the distro's own home). One file per Session.
 - **Pulse Line** — one JSON object on one line of a Pulse File. Every hook call appends exactly one.
 - **Agent** — the Claude Code process that runs the hook: the first ancestor of the hook script that is not a launcher or shell (`py`, `python`, `bash`, `sh`, `pwsh`, `cmd`, `conhost`, …).
+- **Cost File** — `~/.nuff-pulse/sessions/claude-<session_id>.cost.json`, next to the Pulse File: the Session's cost so far, rewritten as it grows.
+- **Hooks module** — a TypeScript file that Claude Code loads into its own process (`modules` in `hooks/hooks.json`). Unlike a hook script, it can read the figures Claude Code keeps in memory, such as the session's running cost.
 
 ## What it does
 
@@ -79,7 +81,45 @@ Readers should treat every field except `v`, `t`, `runtime` and `session_id` as 
 - The plugin never deletes Pulse Files; nuff-pulse removes files of sessions that ended more than 24 hours ago.
 - Process facts come from Toolhelp32 on Windows and `/proc` on Linux; never WMI.
 
+## Cost File
+
+Claude Code saves a session's cost to its transcript (a `cost-state` record) only when the session's process exits, and no hook script receives it. The hooks module `hooks/cost.ts` reads the running total from inside Claude Code instead and writes it to the Cost File:
+
+| When | What |
+| ---- | ---- |
+| Session start | the cost so far, `0` included (also `0` where Claude Code keeps no cost): a resumed session starts with the cost Claude Code restored, which replaces whatever an earlier run of it left |
+| Each time the cost grows | the new total, subagents' requests included (Claude Code's `session.measure` event) |
+
+```json
+{"v":1,"t":1764000000.123,"runtime":"claude","session_id":"6f1c…","usd":2.18}
+```
+
+| Field | Meaning |
+| ----- | ------- |
+| `v` | Format version, `1` |
+| `t` | When the file was written, Unix seconds |
+| `runtime` | Always `claude` |
+| `session_id` | The Session; letters, digits, `-` and `_` only |
+| `usd` | The session's cost so far in US dollars; `0` only from session start |
+| `has_unknown_price` | `true` when a model with no known price was counted at another model's rates; otherwise absent |
+
+- `usd` is the total `/cost` shows: Claude Code's own estimate at list price, not a bill. On a subscription, usage within the plan is not charged in dollars at all.
+- One JSON object, then a newline. The whole file is replaced on each write, so a reader can catch it half-written: keep the last value that parsed.
+- While one run of a Session lasts, the total never goes down. `/clear` starts a new Session, with a new Cost File. A run that ended without Claude Code saving its cost (killed, crashed) can leave a larger total than a later resume restores; the resume's start write replaces it.
+- Nothing is written where the home folder (`USERPROFILE` on Windows, `HOME` elsewhere) is unknown. A failed write is skipped silently.
+- The plugin never deletes Cost Files; nuff-pulse removes a Cost File with its session's Pulse File, or a day after its last write when there is none.
+
 ## Prerequisites
 
 - Python 3.10+: on Windows the `py` launcher (`py -3 --version`), on Linux and macOS `python3` on `PATH`. The hook tries `py`, then `python3`; without either it does nothing.
 - On Windows, Git Bash or PowerShell 7 (`pwsh`): Claude Code runs hook commands in Git Bash when it is installed, else in PowerShell. The command does not run in Windows PowerShell 5.1.
+- For the Cost File, a Claude Code version that loads hooks modules (tested with 2.1.330). It needs nothing else installed.
+
+## Development
+
+```bash
+claude plugin validate plugins/nuff-pulse-cc
+claude plugin test plugins/nuff-pulse-cc
+```
+
+`claude plugin test` runs the hooks module's tests in `tests/`.

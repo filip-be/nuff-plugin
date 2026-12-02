@@ -2,11 +2,12 @@
 //!
 //! A tailer keeps a byte offset and the partial last line. On first open of a
 //! large file it reads only the head (the first 64 KB: session start, first
-//! prompt) and the tail (the last ~256 KB: current state), never the middle.
+//! prompt) and the tail (the last ~256 KB: current state). Callers can opt in
+//! to selected records from the skipped middle when they need full history.
 //! Files are opened with share read|write|delete so writers are never blocked.
 
 use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 pub const HEAD_BYTES: u64 = 64 * 1024;
@@ -32,7 +33,9 @@ pub fn open_shared(path: &Path) -> io::Result<File> {
 pub struct Chunk {
     /// Complete lines from the file's head (first open of a large file only).
     pub head: Vec<String>,
-    /// Complete lines in file order (after `head`).
+    /// Selected historical lines between `head` and `lines`.
+    pub middle: Vec<String>,
+    /// Complete lines in file order (after `head` and `middle`).
     pub lines: Vec<String>,
     /// True when the file shrank or was replaced and was re-read from the start.
     pub reset: bool,
@@ -47,6 +50,7 @@ pub struct Tailer {
     partial: Vec<u8>,
     opened: bool,
     anchors: &'static [&'static str],
+    history: &'static [&'static str],
 }
 
 impl Tailer {
@@ -57,7 +61,14 @@ impl Tailer {
             partial: Vec::new(),
             opened: false,
             anchors: &[],
+            history: &[],
         }
+    }
+
+    /// Also return complete lines in the skipped middle matching these substrings.
+    pub fn with_history(mut self, history: &'static [&'static str]) -> Self {
+        self.history = history;
+        self
     }
 
     /// On first open of a large file, the tail window grows until one of its
@@ -86,7 +97,8 @@ impl Tailer {
         let len = file.metadata()?.len();
         let mut chunk = Chunk::default();
         if !self.opened {
-            self.opened = true;
+            self.offset = 0;
+            self.partial.clear();
             if len > HEAD_BYTES + TAIL_BYTES {
                 let mut head = vec![0u8; HEAD_BYTES as usize];
                 file.read_exact(&mut head)?;
@@ -107,10 +119,7 @@ impl Tailer {
                     file.seek(SeekFrom::Start(start))?;
                     self.offset = start;
                     self.partial.clear();
-                    let mut lines = self.read_from(&mut file, len)?;
-                    if !at_line_start && !lines.is_empty() {
-                        lines.remove(0);
-                    }
+                    let lines = self.read_from(&mut file, len, !at_line_start)?;
                     let anchored = self.anchors.is_empty()
                         || lines
                             .iter()
@@ -118,6 +127,10 @@ impl Tailer {
                     if anchored || start == cut || window >= MAX_TAIL_BYTES {
                         chunk.skipped = start > cut;
                         chunk.lines = lines;
+                        if chunk.skipped && !self.history.is_empty() {
+                            chunk.middle = self.read_history(&mut file, cut, start)?;
+                        }
+                        self.opened = true;
                         return Ok(chunk);
                     }
                     window *= 4;
@@ -130,14 +143,45 @@ impl Tailer {
             chunk.reset = true;
         }
         if len == self.offset {
+            self.opened = true;
             return Ok(chunk);
         }
         file.seek(SeekFrom::Start(self.offset))?;
-        chunk.lines = self.read_from(&mut file, len)?;
+        chunk.lines = self.read_from(&mut file, len, false)?;
+        self.opened = true;
         Ok(chunk)
     }
 
-    fn read_from(&mut self, file: &mut File, len: u64) -> io::Result<Vec<String>> {
+    fn read_history(&mut self, file: &mut File, mut pos: u64, end: u64) -> io::Result<Vec<String>> {
+        file.seek(SeekFrom::Start(pos))?;
+        let mut reader = BufReader::new(file.take(self.offset - pos));
+        let mut found = Vec::new();
+        let mut bytes = Vec::new();
+        while pos < end {
+            bytes.clear();
+            let n = reader.read_until(b'\n', &mut bytes)?;
+            pos += n as u64;
+            if bytes.last() != Some(&b'\n') {
+                if pos != self.offset {
+                    return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
+                }
+                self.partial = bytes;
+                break;
+            }
+            let line = String::from_utf8_lossy(&bytes[..bytes.len() - 1]);
+            if self.history.iter().any(|needle| line.contains(needle)) {
+                found.push(line.trim_end_matches('\r').to_string());
+            }
+        }
+        Ok(found)
+    }
+
+    fn read_from(
+        &mut self,
+        file: &mut File,
+        len: u64,
+        mut skip_first_line: bool,
+    ) -> io::Result<Vec<String>> {
         let mut out = Vec::new();
         let mut buf = vec![0u8; CHUNK.min((len - self.offset) as usize).max(1)];
         loop {
@@ -151,7 +195,10 @@ impl Tailer {
             for (i, &c) in data.iter().enumerate() {
                 if c == b'\n' {
                     self.partial.extend_from_slice(&data[start..i]);
-                    push_line(&mut out, &self.partial);
+                    if !skip_first_line {
+                        push_line(&mut out, &self.partial);
+                    }
+                    skip_first_line = false;
                     self.partial.clear();
                     start = i + 1;
                 }

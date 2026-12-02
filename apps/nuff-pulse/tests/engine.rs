@@ -209,6 +209,54 @@ fn copilot_session_follows_appends_and_liveness() {
 }
 
 #[test]
+fn copilot_cost_backfills_the_skipped_middle_and_tails_new_usage() {
+    let setup = Setup::new("copilot-cost");
+    let events = setup.copilot_dir(VSCODE_ID).join("events.jsonl");
+    let now = parse_iso("2025-11-24T16:01:00Z").unwrap();
+    append(
+        &events,
+        "{\"type\":\"session.start\",\"timestamp\":\"2025-11-24T16:00:00Z\"}\n",
+    );
+    append(
+        &events,
+        &format!("{{\"padding\":\"{}\"}}\n", "x".repeat(70 * 1024)),
+    );
+    let usage = |sequence: u64, total: u64, padding: usize| {
+        serde_json::json!({
+            "type": "session.usage_record",
+            "timestamp": "2025-11-24T16:00:50Z",
+            "data": {"usage": {
+                "accounting": {"sourceSessionId": VSCODE_ID, "sequence": sequence},
+                "aiCreditsStatus": "complete",
+                "copilotUsage": {"totalNanoAiu": total}
+            }},
+            "padding": "x".repeat(padding)
+        })
+        .to_string()
+    };
+    append(&events, &(usage(1, 200, 0) + "\n"));
+    // This usage record straddles the tail boundary.
+    append(&events, &(usage(2, 100, 260 * 1024) + "\n"));
+    append(&events, &(usage(3, 10, 0) + "\n"));
+    let mut engine = setup.engine();
+    engine.start(now);
+    let k = key(Runtime::Copilot, VSCODE_ID);
+    let cost = |e: &Engine| e.model.row(&k, &e.model.sessions[&k], now).cost.nano_aiu;
+    assert_eq!(cost(&engine), Some(310));
+
+    append(&events, &usage(4, 5, 0));
+    engine.poll(now + 3.0);
+    assert_eq!(cost(&engine), Some(310));
+    append(&events, "\n");
+    engine.poll(now + 6.0);
+    assert_eq!(cost(&engine), Some(315));
+
+    std::fs::write(&events, usage(1, 20, 0) + "\n").unwrap();
+    engine.poll(now + 9.0);
+    assert_eq!(cost(&engine), Some(20));
+}
+
+#[test]
 fn leftover_hold_after_a_hard_kill_is_not_live() {
     let setup = Setup::new("leftover");
     copy_copilot_fixture(
@@ -326,6 +374,166 @@ fn claude_transcript_hooks_and_status() {
         (Display::Ended, false, false)
     );
     assert_eq!(row.reason.as_deref(), Some("cleared"));
+}
+
+#[test]
+fn claude_cost_follows_the_cost_file_and_the_larger_cost_state() {
+    let setup = Setup::new("claude-cost");
+    let id = "11111111-2222-3333-4444-666666666666";
+    let transcript = setup
+        .dir
+        .join("claude/projects/C--work-project")
+        .join(format!("{id}.jsonl"));
+    let fixture = std::fs::read_to_string(format!("{FIX}/claude-transcript-01.jsonl")).unwrap();
+    append(&transcript, &fixture);
+    let now = nuff_pulse::util::now();
+    let cost_file = setup
+        .dir
+        .join("pulse/sessions")
+        .join(format!("claude-{id}.cost.json"));
+    let write_cost = |t: f64, usd: f64| {
+        std::fs::create_dir_all(cost_file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &cost_file,
+            format!(
+                r#"{{"v":1,"t":{t},"runtime":"claude","session_id":"{id}","usd":{usd}}}{}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        // Settled, so a stamp taken now is trusted.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&cost_file)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(10))
+            .unwrap();
+    };
+    let k = key(Runtime::Claude, id);
+    let cost = |e: &Engine| e.model.row(&k, &e.model.sessions[&k], now).cost.usd;
+
+    let mut e = setup.engine();
+    e.start(now);
+    assert_eq!(cost(&e), None);
+
+    // Session start writes $0: no cost shown.
+    write_cost(now, 0.0);
+    e.poll(now + 61.0);
+    assert_eq!(cost(&e), None);
+
+    write_cost(now + 1.0, 1.25);
+    e.poll(now + 122.0);
+    assert_eq!(cost(&e), Some(1.25));
+
+    write_cost(now + 2.0, 2.5);
+    e.poll(now + 183.0);
+    assert_eq!(cost(&e), Some(2.5));
+
+    // The same file's newest content wins even when the clock was set back.
+    write_cost(now - 100.0, 0.5);
+    e.poll(now + 244.0);
+    assert_eq!(cost(&e), Some(0.5));
+
+    // A mid-write file keeps the last cost.
+    std::fs::write(&cost_file, r#"{"v":1,"t":1,"runtime":"cla"#).unwrap();
+    e.poll(now + 305.0);
+    assert_eq!(cost(&e), Some(0.5));
+
+    // The session exits and later resumes: `cost-state` and the Cost File
+    // count one total, the larger is the newer.
+    append(
+        &transcript,
+        &format!(
+            r#"{{"type":"cost-state","sessionId":"{id}","totalCostUSD":3.75}}{}"#,
+            "\n"
+        ),
+    );
+    e.poll(now + 366.0);
+    assert_eq!(cost(&e), Some(3.75));
+}
+
+#[test]
+fn a_stale_cost_file_in_another_root_does_not_win() {
+    let setup = Setup::new("claude-cost-roots");
+    let id = "11111111-2222-3333-4444-777777777777";
+    let now = nuff_pulse::util::now();
+    // The session's transcript: a Cost File alone is not a session.
+    append(
+        &setup
+            .dir
+            .join("claude/projects/C--work-project")
+            .join(format!("{id}.jsonl")),
+        &std::fs::read_to_string(format!("{FIX}/claude-transcript-01.jsonl")).unwrap(),
+    );
+    let write = |dir: &str, t: f64, usd: f64| {
+        let p = setup
+            .dir
+            .join(dir)
+            .join("sessions")
+            .join(format!("claude-{id}.cost.json"));
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(
+            &p,
+            format!(r#"{{"v":1,"t":{t},"runtime":"claude","session_id":"{id}","usd":{usd}}}"#),
+        )
+        .unwrap();
+    };
+    write("pulse", now, 2.5);
+    write("pulse-old", now - 100.0, 9.0);
+    let mut roots = setup.roots();
+    // Read after the default root, as an extra root would be.
+    roots.push(Root {
+        kind: RootKind::Pulse,
+        path: setup.dir.join("pulse-old"),
+        origin: Origin::Windows,
+        poll: false,
+    });
+    let opts = Options {
+        watch: false,
+        probe: Box::new(|| Box::new(FakeProbe(World::default()))),
+    };
+    let mut e = Engine::new(roots, opts);
+    e.start(now);
+    let k = key(Runtime::Claude, id);
+    assert_eq!(e.model.sessions[&k].live_cost.map(|c| c.usd), Some(2.5));
+}
+
+#[test]
+fn housekeeping_deletes_cost_files_with_their_session() {
+    let setup = Setup::new("housekeeping-cost");
+    let sessions = setup.dir.join("pulse/sessions");
+    let mk = |name: &str, body: &str, age_h: u64| {
+        let p = sessions.join(name);
+        append(&p, body);
+        let f = std::fs::OpenOptions::new().write(true).open(&p).unwrap();
+        f.set_modified(SystemTime::now() - Duration::from_secs(age_h * 3600))
+            .unwrap();
+        p
+    };
+    let line = |id: &str, state: &str| {
+        format!(
+            r#"{{"v":1,"t":1,"runtime":"claude","session_id":"{id}","state":"{state}"}}{}"#,
+            "\n"
+        )
+    };
+    let cost =
+        |id: &str| format!(r#"{{"v":1,"t":1,"runtime":"claude","session_id":"{id}","usd":1}}"#);
+    // Ended a day ago: both go.
+    let ended_hooks = mk("claude-a.hooks.jsonl", &line("a", "ended"), 25);
+    let ended_cost = mk("claude-a.cost.json", &cost("a"), 25);
+    // Still running (idle a day): the Cost File stays.
+    mk("claude-b.hooks.jsonl", &line("b", "done"), 25);
+    let live_cost = mk("claude-b.cost.json", &cost("b"), 25);
+    // No Pulse File at all: it goes after a day, not before.
+    let orphan_old = mk("claude-c.cost.json", &cost("c"), 25);
+    let orphan_new = mk("claude-d.cost.json", &cost("d"), 1);
+    let mut e = setup.engine();
+    e.housekeeping(nuff_pulse::util::now());
+    assert!(!ended_hooks.exists());
+    assert!(!ended_cost.exists());
+    assert!(live_cost.exists());
+    assert!(!orphan_old.exists());
+    assert!(orphan_new.exists());
 }
 
 #[test]

@@ -8,7 +8,7 @@
 
 use crate::claude::{self, ClaudeLog, ClaudeStatus};
 use crate::copilot::{self, CopilotLog, LockProcess, PROVISIONAL_DONE_DELAY, Workspace};
-use crate::pulse::HookState;
+use crate::pulse::{HookState, LiveCost};
 use crate::util;
 use std::collections::{HashMap, VecDeque};
 
@@ -84,6 +84,10 @@ pub struct Session {
     pub workspace: Option<Workspace>,
     pub status: Option<ClaudeStatus>,
     pub hooks: HookState,
+    /// Claude: the running cost nuff-pulse-cc's Cost File reports.
+    pub live_cost: Option<LiveCost>,
+    /// The Cost File `live_cost` was read from.
+    pub live_cost_path: Option<std::path::PathBuf>,
     pub live: Liveness,
     pub live_t: f64,
     /// Copilot: pid of the live `inuse.<pid>.hold` and its process.
@@ -313,7 +317,8 @@ fn builtin_window(model: &str) -> Option<u64> {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Cost {
-    /// Claude: list-price total (`cost-state.totalCostUSD`).
+    /// Claude: list-price total, live from nuff-pulse-cc's Cost File, else
+    /// as of the last exit (`cost-state.totalCostUSD`).
     pub usd: Option<f64>,
     /// Copilot: GitHub AI credits used, in billionths of a credit
     /// (`totalNanoAiu`). One AI credit is billed at $0.01.
@@ -528,6 +533,15 @@ impl Model {
                     r.cache_expires = l.cache_expires();
                     r.cache_ttl = l.last_request_t.map(|_| l.cache_ttl);
                 }
+                // The Cost File (while the session runs) and `cost-state` (at
+                // each exit) count the same total, which never goes down within
+                // a session: the larger is the newer.
+                // $0, written at a session's start, shows no cost.
+                let live = s.live_cost.map(|c| c.usd).filter(|usd| *usd > 0.0);
+                r.cost.usd = match (r.cost.usd, live) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    (a, b) => a.or(b),
+                };
                 r.context_window = self.config.context_window(r.model.as_deref(), None);
                 r.resume_command = format!("claude --resume {}", key.id);
                 if !wsl {
@@ -566,7 +580,7 @@ impl Model {
                     r.context_approx = l.context_approx;
                     r.model = l.model.clone();
                     r.effort = l.effort.clone();
-                    r.cost.nano_aiu = l.nano_aiu;
+                    r.cost.nano_aiu = l.nano_aiu();
                     r.last_prompt = l.last_prompt.clone();
                     r.permission_mode = l.permission_mode.clone();
                     r.cache_expires = l.cache_expires();
