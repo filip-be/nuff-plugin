@@ -435,13 +435,16 @@ impl Engine {
                     .and_then(|t| pulse::parse_cost(&t, id))
                 {
                     // Another root's copy of the same session's file can be
-                    // older: the newest write wins.
+                    // older: across roots the newest write wins. The same
+                    // file's newest content always wins (a clock set back).
                     Some(cost) => {
                         let s = self.model.session(key);
-                        let newer = s.live_cost.is_none_or(|c| cost.t >= c.t);
-                        let changed = newer && s.live_cost != Some(cost);
-                        if newer {
+                        let take = s.live_cost_root == Some(root)
+                            || s.live_cost.is_none_or(|c| cost.t >= c.t);
+                        let changed = take && s.live_cost != Some(cost);
+                        if take {
                             s.live_cost = Some(cost);
+                            s.live_cost_root = Some(root);
                         }
                         changed
                     }

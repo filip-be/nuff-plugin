@@ -74,11 +74,12 @@ test('session start writes $0 too, replacing what an unsaved earlier run left', 
   expect(writes.map(w => JSON.parse(w.text).usd)).toEqual([0])
 })
 
-test('a session with no cost ledger writes nothing', async ($, on) => {
+test('a session with no cost ledger writes $0 at start, then nothing', async ($, on) => {
   const { writes } = engine(on)
   await start($)
+  await $.session.measure({ context: { window: 1_000_000 }, rateLimits: [], changed: ['cost'] })
 
-  expect(writes).toEqual([])
+  expect(writes.map(w => JSON.parse(w.text).usd)).toEqual([0])
 })
 
 test('the file is rewritten each time the cost grows, not when only the context moves', async ($, on) => {
@@ -88,7 +89,8 @@ test('the file is rewritten each time the cost grows, not when only the context 
   await measure($, 0.25, ['context'])
   await measure($, 0.75, ['context', 'cost'])
 
-  expect(writes.map(w => JSON.parse(w.text).usd)).toEqual([0.25, 0.75])
+  // The first write is session start's $0.
+  expect(writes.map(w => JSON.parse(w.text).usd)).toEqual([0, 0.25, 0.75])
 })
 
 test('an unknown price is flagged', async ($, on) => {

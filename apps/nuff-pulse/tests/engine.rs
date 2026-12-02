@@ -429,15 +429,15 @@ fn claude_cost_follows_the_cost_file_and_the_larger_cost_state() {
     e.poll(now + 183.0);
     assert_eq!(cost(&e), Some(2.5));
 
-    // An older write (another root's stale copy) does not win.
-    write_cost(now - 100.0, 9.0);
+    // The same file's newest content wins even when the clock was set back.
+    write_cost(now - 100.0, 0.5);
     e.poll(now + 244.0);
-    assert_eq!(cost(&e), Some(2.5));
+    assert_eq!(cost(&e), Some(0.5));
 
     // A mid-write file keeps the last cost.
     std::fs::write(&cost_file, r#"{"v":1,"t":1,"runtime":"cla"#).unwrap();
     e.poll(now + 305.0);
-    assert_eq!(cost(&e), Some(2.5));
+    assert_eq!(cost(&e), Some(0.5));
 
     // The session exits and later resumes: `cost-state` and the Cost File
     // count one total, the larger is the newer.
@@ -450,6 +450,52 @@ fn claude_cost_follows_the_cost_file_and_the_larger_cost_state() {
     );
     e.poll(now + 366.0);
     assert_eq!(cost(&e), Some(3.75));
+}
+
+#[test]
+fn a_stale_cost_file_in_another_root_does_not_win() {
+    let setup = Setup::new("claude-cost-roots");
+    let id = "11111111-2222-3333-4444-777777777777";
+    let now = nuff_pulse::util::now();
+    // The session's transcript: a Cost File alone is not a session.
+    append(
+        &setup
+            .dir
+            .join("claude/projects/C--work-project")
+            .join(format!("{id}.jsonl")),
+        &std::fs::read_to_string(format!("{FIX}/claude-transcript-01.jsonl")).unwrap(),
+    );
+    let write = |dir: &str, t: f64, usd: f64| {
+        let p = setup
+            .dir
+            .join(dir)
+            .join("sessions")
+            .join(format!("claude-{id}.cost.json"));
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(
+            &p,
+            format!(r#"{{"v":1,"t":{t},"runtime":"claude","session_id":"{id}","usd":{usd}}}"#),
+        )
+        .unwrap();
+    };
+    write("pulse", now, 2.5);
+    write("pulse-old", now - 100.0, 9.0);
+    let mut roots = setup.roots();
+    // Read after the default root, as an extra root would be.
+    roots.push(Root {
+        kind: RootKind::Pulse,
+        path: setup.dir.join("pulse-old"),
+        origin: Origin::Windows,
+        poll: false,
+    });
+    let opts = Options {
+        watch: false,
+        probe: Box::new(|| Box::new(FakeProbe(World::default()))),
+    };
+    let mut e = Engine::new(roots, opts);
+    e.start(now);
+    let k = key(Runtime::Claude, id);
+    assert_eq!(e.model.sessions[&k].live_cost.map(|c| c.usd), Some(2.5));
 }
 
 #[test]

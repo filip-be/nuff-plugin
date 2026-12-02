@@ -7,10 +7,12 @@ const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/
 
 export const register: Register = on => {
   // A resumed session starts with the cost Claude Code restored, which may be
-  // less than a run that never saved its own wrote: write it at once, $0 too.
+  // less than a run that never saved its own wrote: write it at once, $0 too,
+  // and $0 where this host keeps no cost, so no earlier figure outlives it.
   on('session.start', async ($, e, next) => {
     const result = await next(e)
-    await writeCostFile($, (await $.session.usage()).cost, true).catch(() => undefined)
+    const cost = (await $.session.usage()).cost ?? { usd: 0 }
+    await writeCostFile($, cost, true).catch(() => undefined)
 
     return result
   })
