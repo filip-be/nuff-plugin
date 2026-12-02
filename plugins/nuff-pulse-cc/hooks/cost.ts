@@ -6,26 +6,38 @@ import type { EngineInterface, Register, SessionCost } from 'claude-code'
 const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/
 
 export const register: Register = on => {
-  // A resumed session starts with the cost it had: write it at once.
+  // A resumed session starts with the cost Claude Code restored, which may be
+  // less than a run that never saved its own wrote: write it at once, $0 too.
   on('session.start', async ($, e, next) => {
     const result = await next(e)
-    await writeCostFile($, (await $.session.usage()).cost).catch(() => undefined)
+    await writeCostFile($, (await $.session.usage()).cost, true).catch(() => undefined)
 
     return result
   })
 
   on('session.measure', async ($, e, next) => {
     if (e.changed.includes('cost')) {
-      await writeCostFile($, e.cost).catch(() => undefined)
+      await writeCostFile($, e.cost, false).catch(() => undefined)
     }
 
     return next(e)
   })
 }
 
-/** The Cost File's content, or null when there is nothing to record. */
-export function costFileText(sessionId: string, cost: SessionCost | undefined, nowMs: number): string | null {
-  if (cost === undefined || !(cost.usd > 0) || !SESSION_ID.test(sessionId)) {
+/**
+ * The Cost File's content, or null when there is nothing to record: no cost
+ * ledger, a session id a file name cannot hold, or $0 outside session start.
+ */
+export function costFileText(
+  sessionId: string,
+  cost: SessionCost | undefined,
+  nowMs: number,
+  isStart = false,
+): string | null {
+  if (cost === undefined || !SESSION_ID.test(sessionId)) {
+    return null
+  }
+  if (!(cost.usd > 0) && !(isStart && cost.usd === 0)) {
     return null
   }
   const line = {
@@ -51,9 +63,9 @@ export function sessionsDir(sysname: string, userProfile: string | undefined, ho
   return `${root.replace(/[\\/]+$/, '')}${sep}.nuff-pulse${sep}sessions`
 }
 
-async function writeCostFile($: EngineInterface, cost: SessionCost | undefined): Promise<void> {
+async function writeCostFile($: EngineInterface, cost: SessionCost | undefined, isStart: boolean): Promise<void> {
   const sessionId = await $.session.id()
-  const text = costFileText(sessionId, cost, await $.clock.now())
+  const text = costFileText(sessionId, cost, await $.clock.now(), isStart)
   if (text === null) {
     return
   }

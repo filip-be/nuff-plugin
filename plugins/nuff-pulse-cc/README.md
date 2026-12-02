@@ -87,7 +87,7 @@ Claude Code saves a session's cost to its transcript (a `cost-state` record) onl
 
 | When | What |
 | ---- | ---- |
-| Session start | the cost so far: a resumed session starts with what it cost before |
+| Session start | the cost so far, `0` included: a resumed session starts with the cost Claude Code restored, which replaces whatever an earlier run of it left |
 | Each time the cost grows | the new total, subagents' requests included (Claude Code's `session.measure` event) |
 
 ```json
@@ -100,13 +100,13 @@ Claude Code saves a session's cost to its transcript (a `cost-state` record) onl
 | `t` | When the file was written, Unix seconds |
 | `runtime` | Always `claude` |
 | `session_id` | The Session; letters, digits, `-` and `_` only |
-| `usd` | The session's cost so far in US dollars, greater than 0 |
+| `usd` | The session's cost so far in US dollars; `0` only from session start |
 | `has_unknown_price` | `true` when a model with no known price was counted at another model's rates; otherwise absent |
 
 - `usd` is the total `/cost` shows: Claude Code's own estimate at list price, not a bill. On a subscription, usage within the plan is not charged in dollars at all.
 - One JSON object, then a newline. The whole file is replaced on each write, so a reader can catch it half-written: keep the last value that parsed.
-- Within one Session the total never goes down. `/clear` starts a new Session, with a new Cost File.
-- Nothing is written until the session has cost something, or where the home folder (`USERPROFILE` on Windows, `HOME` elsewhere) is unknown. A failed write is skipped silently.
+- While one run of a Session lasts, the total never goes down. `/clear` starts a new Session, with a new Cost File. A run that ended without Claude Code saving its cost (killed, crashed) can leave a larger total than a later resume restores; the resume's start write replaces it.
+- Nothing is written where Claude Code keeps no cost, or where the home folder (`USERPROFILE` on Windows, `HOME` elsewhere) is unknown. A failed write is skipped silently.
 - The plugin never deletes Cost Files; nuff-pulse removes a Cost File with its session's Pulse File, or a day after its last write when there is none.
 
 ## Prerequisites

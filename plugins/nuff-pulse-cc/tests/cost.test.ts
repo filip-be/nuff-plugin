@@ -67,8 +67,15 @@ test('a resumed session writes its cost at start', async ($, on) => {
   ])
 })
 
-test('a fresh session writes nothing until it costs something', async ($, on) => {
+test('session start writes $0 too, replacing what an unsaved earlier run left', async ($, on) => {
   const { writes } = engine(on, { usd: 0 })
+  await start($)
+
+  expect(writes.map(w => JSON.parse(w.text).usd)).toEqual([0])
+})
+
+test('a session with no cost ledger writes nothing', async ($, on) => {
+  const { writes } = engine(on)
   await start($)
 
   expect(writes).toEqual([])
@@ -108,6 +115,8 @@ test('a failed write does not fail the hook', async ($, on) => {
 test('costFileText refuses what a reader could not use', () => {
   expect(costFileText('abc', undefined, T0)).toBeNull()
   expect(costFileText('abc', { usd: 0 }, T0)).toBeNull()
+  expect(costFileText('abc', { usd: 0 }, T0, true)).toBe('{"v":1,"t":1700000000,"runtime":"claude","session_id":"abc","usd":0}\n')
+  expect(costFileText('abc', { usd: Number.NaN }, T0, true)).toBeNull()
   expect(costFileText('../x', { usd: 1 }, T0)).toBeNull()
   expect(costFileText('abc', { usd: 1 }, T0)).toBe('{"v":1,"t":1700000000,"runtime":"claude","session_id":"abc","usd":1}\n')
 })

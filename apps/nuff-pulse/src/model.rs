@@ -534,7 +534,8 @@ impl Model {
                 // The Cost File (while the session runs) and `cost-state` (at
                 // each exit) count the same total, which never goes down within
                 // a session: the larger is the newer.
-                let live = s.live_cost.map(|c| c.usd);
+                // $0, written at a session's start, shows no cost.
+                let live = s.live_cost.map(|c| c.usd).filter(|usd| *usd > 0.0);
                 r.cost.usd = match (r.cost.usd, live) {
                     (Some(a), Some(b)) => Some(a.max(b)),
                     (a, b) => a.or(b),

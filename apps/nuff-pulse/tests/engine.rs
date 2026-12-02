@@ -391,12 +391,12 @@ fn claude_cost_follows_the_cost_file_and_the_larger_cost_state() {
         .dir
         .join("pulse/sessions")
         .join(format!("claude-{id}.cost.json"));
-    let write_cost = |usd: f64| {
+    let write_cost = |t: f64, usd: f64| {
         std::fs::create_dir_all(cost_file.parent().unwrap()).unwrap();
         std::fs::write(
             &cost_file,
             format!(
-                r#"{{"v":1,"t":{now},"runtime":"claude","session_id":"{id}","usd":{usd}}}{}"#,
+                r#"{{"v":1,"t":{t},"runtime":"claude","session_id":"{id}","usd":{usd}}}{}"#,
                 "\n"
             ),
         )
@@ -416,17 +416,27 @@ fn claude_cost_follows_the_cost_file_and_the_larger_cost_state() {
     e.start(now);
     assert_eq!(cost(&e), None);
 
-    write_cost(1.25);
+    // Session start writes $0: no cost shown.
+    write_cost(now, 0.0);
     e.poll(now + 61.0);
+    assert_eq!(cost(&e), None);
+
+    write_cost(now + 1.0, 1.25);
+    e.poll(now + 122.0);
     assert_eq!(cost(&e), Some(1.25));
 
-    write_cost(2.5);
-    e.poll(now + 122.0);
+    write_cost(now + 2.0, 2.5);
+    e.poll(now + 183.0);
+    assert_eq!(cost(&e), Some(2.5));
+
+    // An older write (another root's stale copy) does not win.
+    write_cost(now - 100.0, 9.0);
+    e.poll(now + 244.0);
     assert_eq!(cost(&e), Some(2.5));
 
     // A mid-write file keeps the last cost.
     std::fs::write(&cost_file, r#"{"v":1,"t":1,"runtime":"cla"#).unwrap();
-    e.poll(now + 183.0);
+    e.poll(now + 305.0);
     assert_eq!(cost(&e), Some(2.5));
 
     // The session exits and later resumes: `cost-state` and the Cost File
@@ -438,7 +448,7 @@ fn claude_cost_follows_the_cost_file_and_the_larger_cost_state() {
             "\n"
         ),
     );
-    e.poll(now + 244.0);
+    e.poll(now + 366.0);
     assert_eq!(cost(&e), Some(3.75));
 }
 
