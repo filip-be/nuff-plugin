@@ -1,0 +1,67 @@
+import type { EngineInterface, Register, SessionCost } from 'claude-code'
+
+// The Cost File: Claude Code's running session cost, rewritten whenever it grows,
+// so a reader sees it while the session is still open. The format is in README.md.
+
+const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/
+
+export const register: Register = on => {
+  // A resumed session starts with the cost it had: write it at once.
+  on('session.start', async ($, e, next) => {
+    const result = await next(e)
+    await writeCostFile($, (await $.session.usage()).cost).catch(() => undefined)
+
+    return result
+  })
+
+  on('session.measure', async ($, e, next) => {
+    if (e.changed.includes('cost')) {
+      await writeCostFile($, e.cost).catch(() => undefined)
+    }
+
+    return next(e)
+  })
+}
+
+/** The Cost File's content, or null when there is nothing to record. */
+export function costFileText(sessionId: string, cost: SessionCost | undefined, nowMs: number): string | null {
+  if (cost === undefined || !(cost.usd > 0) || !SESSION_ID.test(sessionId)) {
+    return null
+  }
+  const line = {
+    v: 1,
+    t: nowMs / 1000,
+    runtime: 'claude',
+    session_id: sessionId,
+    usd: cost.usd,
+    ...(cost.hasUnknownPrice === true ? { has_unknown_price: true } : {}),
+  }
+
+  return `${JSON.stringify(line)}\n`
+}
+
+/** `~/.nuff-pulse/sessions`, in the same home as the hook script's Pulse Files. */
+export function sessionsDir(sysname: string, userProfile: string | undefined, home: string | undefined): string | null {
+  const root = sysname === 'Windows_NT' ? (userProfile ?? home) : home
+  if (root === undefined || root === '') {
+    return null
+  }
+  const sep = sysname === 'Windows_NT' ? '\\' : '/'
+
+  return `${root.replace(/[\\/]+$/, '')}${sep}.nuff-pulse${sep}sessions`
+}
+
+async function writeCostFile($: EngineInterface, cost: SessionCost | undefined): Promise<void> {
+  const sessionId = await $.session.id()
+  const text = costFileText(sessionId, cost, await $.clock.now())
+  if (text === null) {
+    return
+  }
+  const { sysname } = await $.session.machine()
+  const dir = sessionsDir(sysname, await $.env.get('USERPROFILE'), await $.env.get('HOME'))
+  if (dir === null) {
+    return
+  }
+  const sep = sysname === 'Windows_NT' ? '\\' : '/'
+  await $.fs.write(`${dir}${sep}claude-${sessionId}.cost.json`, text)
+}

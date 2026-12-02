@@ -377,6 +377,110 @@ fn claude_transcript_hooks_and_status() {
 }
 
 #[test]
+fn claude_cost_follows_the_cost_file_and_the_larger_cost_state() {
+    let setup = Setup::new("claude-cost");
+    let id = "11111111-2222-3333-4444-666666666666";
+    let transcript = setup
+        .dir
+        .join("claude/projects/C--work-project")
+        .join(format!("{id}.jsonl"));
+    let fixture = std::fs::read_to_string(format!("{FIX}/claude-transcript-01.jsonl")).unwrap();
+    append(&transcript, &fixture);
+    let now = nuff_pulse::util::now();
+    let cost_file = setup
+        .dir
+        .join("pulse/sessions")
+        .join(format!("claude-{id}.cost.json"));
+    let write_cost = |usd: f64| {
+        std::fs::create_dir_all(cost_file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &cost_file,
+            format!(
+                r#"{{"v":1,"t":{now},"runtime":"claude","session_id":"{id}","usd":{usd}}}{}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        // Settled, so a stamp taken now is trusted.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&cost_file)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(10))
+            .unwrap();
+    };
+    let k = key(Runtime::Claude, id);
+    let cost = |e: &Engine| e.model.row(&k, &e.model.sessions[&k], now).cost.usd;
+
+    let mut e = setup.engine();
+    e.start(now);
+    assert_eq!(cost(&e), None);
+
+    write_cost(1.25);
+    e.poll(now + 61.0);
+    assert_eq!(cost(&e), Some(1.25));
+
+    write_cost(2.5);
+    e.poll(now + 122.0);
+    assert_eq!(cost(&e), Some(2.5));
+
+    // A mid-write file keeps the last cost.
+    std::fs::write(&cost_file, r#"{"v":1,"t":1,"runtime":"cla"#).unwrap();
+    e.poll(now + 183.0);
+    assert_eq!(cost(&e), Some(2.5));
+
+    // The session exits and later resumes: `cost-state` and the Cost File
+    // count one total, the larger is the newer.
+    append(
+        &transcript,
+        &format!(
+            r#"{{"type":"cost-state","sessionId":"{id}","totalCostUSD":3.75}}{}"#,
+            "\n"
+        ),
+    );
+    e.poll(now + 244.0);
+    assert_eq!(cost(&e), Some(3.75));
+}
+
+#[test]
+fn housekeeping_deletes_cost_files_with_their_session() {
+    let setup = Setup::new("housekeeping-cost");
+    let sessions = setup.dir.join("pulse/sessions");
+    let mk = |name: &str, body: &str, age_h: u64| {
+        let p = sessions.join(name);
+        append(&p, body);
+        let f = std::fs::OpenOptions::new().write(true).open(&p).unwrap();
+        f.set_modified(SystemTime::now() - Duration::from_secs(age_h * 3600))
+            .unwrap();
+        p
+    };
+    let line = |id: &str, state: &str| {
+        format!(
+            r#"{{"v":1,"t":1,"runtime":"claude","session_id":"{id}","state":"{state}"}}{}"#,
+            "\n"
+        )
+    };
+    let cost =
+        |id: &str| format!(r#"{{"v":1,"t":1,"runtime":"claude","session_id":"{id}","usd":1}}"#);
+    // Ended a day ago: both go.
+    let ended_hooks = mk("claude-a.hooks.jsonl", &line("a", "ended"), 25);
+    let ended_cost = mk("claude-a.cost.json", &cost("a"), 25);
+    // Still running (idle a day): the Cost File stays.
+    mk("claude-b.hooks.jsonl", &line("b", "done"), 25);
+    let live_cost = mk("claude-b.cost.json", &cost("b"), 25);
+    // No Pulse File at all: it goes after a day, not before.
+    let orphan_old = mk("claude-c.cost.json", &cost("c"), 25);
+    let orphan_new = mk("claude-d.cost.json", &cost("d"), 1);
+    let mut e = setup.engine();
+    e.housekeeping(nuff_pulse::util::now());
+    assert!(!ended_hooks.exists());
+    assert!(!ended_cost.exists());
+    assert!(live_cost.exists());
+    assert!(!orphan_old.exists());
+    assert!(orphan_new.exists());
+}
+
+#[test]
 fn housekeeping_deletes_old_ended_pulse_files_only() {
     let setup = Setup::new("housekeeping");
     let sessions = setup.dir.join("pulse/sessions");

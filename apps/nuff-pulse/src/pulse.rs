@@ -1,6 +1,7 @@
 //! Pulse Lines: the hook files written by the nuff-pulse-cc and
-//! nuff-pulse-copilot plugins, `~/.nuff-pulse/sessions/<runtime>-<id>.hooks.jsonl`.
-//! The format is owned and documented by those plugins' READMEs.
+//! nuff-pulse-copilot plugins, `~/.nuff-pulse/sessions/<runtime>-<id>.hooks.jsonl`,
+//! and nuff-pulse-cc's Cost Files, `claude-<id>.cost.json`.
+//! The formats are owned and documented by those plugins' READMEs.
 
 use crate::model::{Runtime, Sig, State};
 use crate::util;
@@ -106,6 +107,36 @@ pub fn parse_file_name(name: &str) -> Option<(Runtime, String)> {
     valid_id(id).then(|| (runtime, id.to_string()))
 }
 
+/// `claude-<id>.cost.json` → id.
+pub fn parse_cost_file_name(name: &str) -> Option<String> {
+    let id = name.strip_prefix("claude-")?.strip_suffix(".cost.json")?;
+    valid_id(id).then(|| id.to_string())
+}
+
+/// Claude Code's running cost of a live session, from its Cost File.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LiveCost {
+    pub t: f64,
+    pub usd: f64,
+}
+
+/// Parses a Cost File; `None` when it is not one for session `id` (a file
+/// caught mid-write included).
+pub fn parse_cost(text: &str, id: &str) -> Option<LiveCost> {
+    let v: Value = serde_json::from_str(text.trim()).ok()?;
+    if v.get("v")?.as_u64()? < 1
+        || util::s(&v, "runtime")? != "claude"
+        || util::s(&v, "session_id")? != id
+    {
+        return None;
+    }
+    let usd = util::f(&v, "usd").filter(|u| u.is_finite() && *u >= 0.0)?;
+    Some(LiveCost {
+        t: util::f(&v, "t")?,
+        usd,
+    })
+}
+
 /// What the hook lines of one session say so far.
 #[derive(Debug, Clone, Default)]
 pub struct HookState {
@@ -202,6 +233,38 @@ mod tests {
         );
         assert_eq!(parse_file_name("claude-abc.jsonl"), None);
         assert_eq!(parse_file_name("other-abc.hooks.jsonl"), None);
+        assert_eq!(parse_file_name("claude-abc.cost.json"), None);
+        assert_eq!(
+            parse_cost_file_name("claude-abc-1.cost.json"),
+            Some("abc-1".into())
+        );
+        assert_eq!(parse_cost_file_name("copilot-abc.cost.json"), None);
+        assert_eq!(parse_cost_file_name("claude-a.b.cost.json"), None);
+    }
+
+    #[test]
+    fn parses_cost_files() {
+        let text = "{\"v\":1,\"t\":1764000000.5,\"runtime\":\"claude\",\"session_id\":\"ab-1\",\"usd\":2.18,\"has_unknown_price\":true}\n";
+        assert_eq!(
+            parse_cost(text, "ab-1"),
+            Some(LiveCost {
+                t: 1764000000.5,
+                usd: 2.18
+            })
+        );
+        assert_eq!(parse_cost(text, "other"), None);
+        assert_eq!(parse_cost(&text[..40], "ab-1"), None);
+        assert_eq!(
+            parse_cost(
+                r#"{"v":1,"t":1,"runtime":"claude","session_id":"a","usd":-1}"#,
+                "a"
+            ),
+            None
+        );
+        assert_eq!(
+            parse_cost(r#"{"v":1,"t":1,"runtime":"claude","session_id":"a"}"#, "a"),
+            None
+        );
     }
 
     #[test]
