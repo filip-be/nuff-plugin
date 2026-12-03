@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.2
+
+- `nuff-pulse.exe` carries the tray's pulse-ring icon, so Explorer, the taskbar, Task Manager and shortcuts show it instead of the generic program icon.
+
 ## 1.1.1
 
 - Copilot session cost updates as AI credits are recorded, including credits used by subagents. Saved totals still reconcile the running amount.

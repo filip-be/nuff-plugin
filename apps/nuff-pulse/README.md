@@ -1,4 +1,4 @@
-# nuff-pulse
+# <img src="docs/icon.png" alt="" width="32" align="top"> nuff-pulse
 
 A small Windows widget that lists your active local agent sessions from Claude Code and GitHub Copilot, with their state (Working, Needs you, Done, Error), context size and prompt-cache countdown.
 
@@ -86,6 +86,8 @@ cargo test
 ```powershell
 cargo clippy --all-targets -- -D warnings
 ```
+
+The icon is drawn in code (`src/icon.rs`): the tray and the windows draw it at run time, and `build.rs` embeds it in the exe for Explorer, the taskbar and Task Manager (MSVC builds only; it writes a compiled resource file, so no resource compiler is needed). `docs/icon.png` is its 128 px render.
 
 Test fixtures in `tests/fixtures/` are sanitized real sessions: `tools/probe.py --fixtures` (Claude) and `tools/fixtures_copilot.py` (Copilot) write them with text replaced by `<str:N>`, ids remapped and times shifted.
 

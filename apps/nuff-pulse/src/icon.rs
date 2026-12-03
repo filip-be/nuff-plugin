@@ -1,5 +1,7 @@
-//! Tray and window icons drawn in code (RGBA, straight alpha): a pulse ring,
-//! plus a red badge with the alert count.
+//! The nuff-pulse icon, drawn in code (RGBA, straight alpha): a pulse ring,
+//! plus a red badge with the alert count. The tray and the windows draw it at
+//! run time; `build.rs` includes this file to embed it in the exe, so
+//! Explorer, the taskbar and Task Manager show the same mark.
 
 const ACCENT: [u8; 3] = [0x2F, 0x9E, 0xD8];
 const BADGE: [u8; 3] = [0xD9, 0x30, 0x25];
