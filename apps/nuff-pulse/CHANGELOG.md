@@ -2,8 +2,7 @@
 
 ## 1.1.2
 
-- New icon: a white heartbeat line on a blue disc, replacing the ring and dot in the tray and on the windows. The tray icon still blinks amber while a session needs you.
-- `nuff-pulse.exe` carries the icon, so Explorer, the taskbar, Task Manager and shortcuts show it instead of the generic program icon.
+- `nuff-pulse.exe` carries the tray's pulse-ring icon, so Explorer, the taskbar, Task Manager and shortcuts show it instead of the generic program icon.
 
 ## 1.1.1
 
