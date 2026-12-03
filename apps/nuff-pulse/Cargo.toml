@@ -22,6 +22,10 @@ serde = { version = "1", features = ["derive"] }
 raw-window-handle = "0.6"
 toml = "1"
 
+[build-dependencies]
+# Encodes the 256 px image of the exe icon (build.rs).
+png = "0.18"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
