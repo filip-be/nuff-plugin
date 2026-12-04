@@ -4,7 +4,8 @@
 //! signal: the log (transcript or events.jsonl), Claude's status file and the
 //! hook lines. The reducer orders them by timestamp and folds them, so the
 //! newest wins, with one rule: a status `idle` after Working or Needs you
-//! means the turn stopped (Done). A failed liveness check ends the session.
+//! means the turn stopped (Done), except while Claude background agents or
+//! shell commands still run (Working). A failed liveness check ends the session.
 
 use crate::claude::{self, ClaudeLog, ClaudeStatus};
 use crate::copilot::{self, CopilotLog, LockProcess, PROVISIONAL_DONE_DELAY, Workspace};
@@ -162,6 +163,21 @@ impl Session {
                     }
                 }
                 _ => next,
+            });
+        }
+        // Claude ends its turn (status `idle`, Stop hook `done`) while agents
+        // or shell commands it sent to the background still run; it wakes
+        // when they report.
+        if let Some(c) = &cur
+            && c.state == State::Done
+            && self.claude.as_ref().is_some_and(|l| l.background() > 0)
+        {
+            cur = Some(Sig {
+                t: c.t,
+                state: State::Working,
+                reason: Some(claude::WAITING_REASON.into()),
+                detail: None,
+                provisional: false,
             });
         }
         if let Some(c) = self.cleared_t
@@ -522,7 +538,13 @@ impl Model {
                     .or(s.status.as_ref().and_then(|x| x.cwd.clone()));
                 if let Some(l) = log {
                     r.branch = l.git_branch.clone();
-                    r.activity = l.open_activity().map(str::to_string).or(l.activity.clone());
+                    let waiting = l
+                        .waiting_on()
+                        .filter(|_| r.reason.as_deref() == Some(claude::WAITING_REASON));
+                    r.activity = match (l.open_activity(), waiting) {
+                        (None, Some(w)) => Some(format!("Waiting for {w}")),
+                        (open, _) => open.map(str::to_string).or(l.activity.clone()),
+                    };
                     r.subagents = l.subagents();
                     r.context = l.context_tokens;
                     r.model = l.model.clone();
@@ -691,6 +713,29 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(fresh.reduce().unwrap().state, State::Idle);
+    }
+
+    #[test]
+    fn background_agents_hold_working() {
+        let mut s = claude_session();
+        let log = s.claude.as_mut().unwrap();
+        log.apply_line(r#"{"type":"user","timestamp":"2025-11-24T16:00:00Z","toolUseResult":{"status":"async_launched","agentId":"a1"},"message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"launched"}]}}"#);
+        let launched = log.sig.as_ref().unwrap().t;
+        // The turn ends: the Stop hook says done and the status file idle.
+        s.hooks.apply(&hook_line(launched + 1.0, "done", ""));
+        s.status = Some(status(launched + 2.0, "idle"));
+        let sig = s.reduce().unwrap();
+        assert_eq!(
+            (sig.state, sig.reason.as_deref()),
+            (State::Working, Some(claude::WAITING_REASON))
+        );
+        let row = Model::default().row(&key(), &s, launched + 3.0);
+        assert_eq!(row.activity.as_deref(), Some("Waiting for subagents"));
+        assert_eq!(row.subagents, 1);
+        // The agent reports back and the main agent ends its next turn.
+        s.claude.as_mut().unwrap().apply_line(r#"{"type":"queue-operation","operation":"enqueue","timestamp":"2025-11-24T16:00:10Z","content":"<task-notification><task-id>a1</task-id></task-notification>"}"#);
+        s.hooks.apply(&hook_line(launched + 20.0, "done", ""));
+        assert_eq!(s.reduce().unwrap().state, State::Done);
     }
 
     #[test]
