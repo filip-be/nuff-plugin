@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.3
+
+- A Claude session that ends its turn while subagents or shell commands it sent to the background still run stays Working, shown as “Waiting for subagents” or “Waiting for 2 background commands”, until each one reports back or is stopped. Before, it showed Done (and raised a Done alert) while they were still running. The subagent count includes background subagents. A background command that never finishes, such as a dev server, keeps the session Working until it is stopped.
+
 ## 1.1.2
 
 - `nuff-pulse.exe` carries the tray's pulse-ring icon, so Explorer, the taskbar, Task Manager and shortcuts show it instead of the generic program icon.
