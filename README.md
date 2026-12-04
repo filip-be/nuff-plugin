@@ -28,9 +28,15 @@ Hooks that record each agent session's state (working, needs you, done, error, e
 
 ### nuff-cc
 
-Good enough mods for **Claude Code only**: a desktop status line (context size, prompt-cache countdown, session cost); **Dumb swimmer**, which nudges the agent toward a stopping point from 300k tokens of context and, from 500k, to write a handoff and offer you `/clear`; and opening the current session's folder in VS Code from an **Open in VS Code** button above the prompt (desktop app) or `/vscode`.
+Good enough mods for **Claude Code only**: a desktop status line (context size, prompt-cache countdown, session cost); **Dumb swimmer**, which nudges the agent toward a stopping point from 250k tokens of context and, from 350k, to write a handoff and offer you `/clear`; and opening the current session's folder in VS Code from an **Open in VS Code** button above the prompt (desktop app) or `/vscode`.
 
 See the [nuff-cc README](./plugins/nuff-cc/README.md) for details.
+
+### nuff-copilot
+
+Good enough hooks for **GitHub Copilot only** (Copilot CLI and the GitHub Copilot app): **Dumb swimmer**, which nudges the agent toward a stopping point from 250k tokens of context and, from 350k, to write a handoff and offer you `/clear`.
+
+Works on Windows (with the `py` launcher), Linux and macOS (with `python3`); needs Python 3.10+. See the [nuff-copilot README](./plugins/nuff-copilot/README.md) for details.
 
 ### [nuff](./plugins/nuff) (deprecated)
 

@@ -114,7 +114,7 @@ _Avoid_: redirect, intercept
 
 ## Dumb swimmer
 
-A nuff-cc mod that keeps the agent aware of its context size and gets it to hand off before its work degrades.
+A feature (mod in `nuff-cc`, hooks in `nuff-copilot`) that keeps the agent aware of its context size and gets it to hand off before its work degrades.
 
 **Context size**:
 The input tokens the main conversation's next request re-sends; subagents' contexts are not counted.

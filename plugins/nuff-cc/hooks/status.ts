@@ -5,8 +5,8 @@ import type { CacheState } from '../types'
 export const CACHE_TTL_MS = 60 * 60_000
 
 /** Context sizes of the Drift zone and the Dumb zone (absolute, any window). */
-export const DRIFT_TOKENS = 300_000
-export const DUMB_TOKENS = 500_000
+export const DRIFT_TOKENS = 250_000
+export const DUMB_TOKENS = 350_000
 
 const MINUTE_MS = 60_000
 const WARM_MINUTES = 15

@@ -31,7 +31,7 @@ Desktop app only, hidden while a survey shows. The terminal has its own `statusL
 
 | Segment | Means | Colour |
 | ------- | ----- | ------ |
-| `173k` | input tokens the next request re-sends (thousands, rounded down; under 1k the plain number) | default; `warning` at ≥ 300k or ≥ 60% of the context window; `error` at ≥ 500k or ≥ 80% |
+| `173k` | input tokens the next request re-sends (thousands, rounded down; under 1k the plain number) | default; `warning` at ≥ 250k or ≥ 60% of the context window; `error` at ≥ 350k or ≥ 80% |
 | `◷ 53m` | whole minutes left on the main conversation's prompt cache | `success` above 15m; `warning` from 15m down to `<1m` |
 | `◷ <1m` | under a minute left | `warning` |
 | `cold` | the cache has expired or was invalidated | `error` |
@@ -64,9 +64,9 @@ The **context size** is the figure the status line shows: the input tokens the m
 
 | Zone | Context size | What the agent is told |
 | ---- | ------------ | ---------------------- |
-| clear | under 300k, or not known yet | nothing |
-| **Drift zone** | 300k and over | it is heading toward the Dumb zone: steer toward a stopping point and don't start large new work |
-| **Dumb zone** | 500k and over | stop at the next safe point, write a Handoff, then stop and offer you `/clear` |
+| clear | under 250k, or not known yet | nothing |
+| **Drift zone** | 250k and over | it is heading toward the Dumb zone: steer toward a stopping point and don't start large new work |
+| **Dumb zone** | 350k and over | stop at the next safe point, write a Handoff, then stop and offer you `/clear` |
 
 The thresholds are absolute: the window's size does not change them. They are the status line's warning and error figures, but the status line also colours at 60% and 80% of the window, and the nudges ignore that rule.
 
@@ -80,10 +80,10 @@ The agent cannot run `/clear` itself, so it offers it to you.
 **Nudges** are notes only the model reads; you never see them, and they never block anything. The agent chooses where to stop.
 
 - **After a tool call** of the main conversation:
-  - a Drift Nudge each time the context size crosses up through 300k (falling back from the Dumb zone does not send one)
+  - a Drift Nudge each time the context size crosses up through 250k (falling back from the Dumb zone does not send one)
   - in the Dumb zone, a Nudge on the first call and on every 10th call after it; the count starts again each turn
 - **On your prompt** in the Dumb zone: a reminder to do what you asked, keep it small, refresh the Handoff and offer `/clear` again. Only prompts you type count (at the prompt or through Remote Control). Slash commands such as `/compact`, hidden prompts, and messages from other sessions, the SDK, notifications or scheduled tasks get nothing.
-- **`/clear` or `/compact`**: once the context size is back under 500k the Nudges stop; climbing back over a threshold sends them again.
+- **`/clear` or `/compact`**: once the context size is back under 350k the Nudges stop; climbing back over a threshold sends them again.
 
 The nudges are always on.
 

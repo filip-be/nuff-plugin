@@ -1,0 +1,37 @@
+{
+    "version": 1,
+    "hooks": {
+        "postToolUse": [
+            {
+                "type": "command",
+                "bash": "if command -v py >/dev/null 2>&1; then py -3 -I \"${PLUGIN_ROOT}/hooks/swimmer.py\" postToolUse; elif command -v python3 >/dev/null 2>&1; then python3 -I \"${PLUGIN_ROOT}/hooks/swimmer.py\" postToolUse; fi 2>/dev/null; exit 0",
+                "powershell": "try { if (Get-Command py -ErrorAction SilentlyContinue) { py -3 -I \"${PLUGIN_ROOT}/hooks/swimmer.py\" postToolUse 2>$null } elseif (Get-Command python3 -ErrorAction SilentlyContinue) { python3 -I \"${PLUGIN_ROOT}/hooks/swimmer.py\" postToolUse 2>$null } } catch {}; exit 0",
+                "timeoutSec": 5
+            }
+        ],
+        "userPromptTransformed": [
+            {
+                "type": "command",
+                "bash": "if command -v py >/dev/null 2>&1; then py -3 -I \"${PLUGIN_ROOT}/hooks/swimmer.py\" userPromptTransformed; elif command -v python3 >/dev/null 2>&1; then python3 -I \"${PLUGIN_ROOT}/hooks/swimmer.py\" userPromptTransformed; fi 2>/dev/null; exit 0",
+                "powershell": "try { if (Get-Command py -ErrorAction SilentlyContinue) { py -3 -I \"${PLUGIN_ROOT}/hooks/swimmer.py\" userPromptTransformed 2>$null } elseif (Get-Command python3 -ErrorAction SilentlyContinue) { python3 -I \"${PLUGIN_ROOT}/hooks/swimmer.py\" userPromptTransformed 2>$null } } catch {}; exit 0",
+                "timeoutSec": 5
+            }
+        ],
+        "agentStop": [
+            {
+                "type": "command",
+                "bash": "if command -v py >/dev/null 2>&1; then py -3 -I \"${PLUGIN_ROOT}/hooks/swimmer.py\" agentStop; elif command -v python3 >/dev/null 2>&1; then python3 -I \"${PLUGIN_ROOT}/hooks/swimmer.py\" agentStop; fi >/dev/null 2>&1; exit 0",
+                "powershell": "try { if (Get-Command py -ErrorAction SilentlyContinue) { py -3 -I \"${PLUGIN_ROOT}/hooks/swimmer.py\" agentStop *> $null } elseif (Get-Command python3 -ErrorAction SilentlyContinue) { python3 -I \"${PLUGIN_ROOT}/hooks/swimmer.py\" agentStop *> $null } } catch {}; exit 0",
+                "timeoutSec": 5
+            }
+        ],
+        "sessionEnd": [
+            {
+                "type": "command",
+                "bash": "if command -v py >/dev/null 2>&1; then py -3 -I \"${PLUGIN_ROOT}/hooks/swimmer.py\" sessionEnd; elif command -v python3 >/dev/null 2>&1; then python3 -I \"${PLUGIN_ROOT}/hooks/swimmer.py\" sessionEnd; fi >/dev/null 2>&1; exit 0",
+                "powershell": "try { if (Get-Command py -ErrorAction SilentlyContinue) { py -3 -I \"${PLUGIN_ROOT}/hooks/swimmer.py\" sessionEnd *> $null } elseif (Get-Command python3 -ErrorAction SilentlyContinue) { python3 -I \"${PLUGIN_ROOT}/hooks/swimmer.py\" sessionEnd *> $null } } catch {}; exit 0",
+                "timeoutSec": 5
+            }
+        ]
+    }
+}
