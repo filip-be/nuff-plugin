@@ -29,23 +29,23 @@ describe('formatTokens', () => {
 
 describe('contextColor', () => {
   test('default text below the thresholds', async () => {
-    expect(contextColor(299_999, 1_000_000)).toBeUndefined()
+    expect(contextColor(249_999, 1_000_000)).toBeUndefined()
     expect(contextColor(119_999, 200_000)).toBeUndefined()
   })
 
-  test('warning at 300k or 60% of the window', async () => {
-    expect(contextColor(300_000, 1_000_000)).toBe('warning')
+  test('warning at 250k or 60% of the window', async () => {
+    expect(contextColor(250_000, 1_000_000)).toBe('warning')
     expect(contextColor(120_000, 200_000)).toBe('warning')
   })
 
-  test('error at 500k or 80% of the window', async () => {
-    expect(contextColor(500_000, 1_000_000)).toBe('error')
+  test('error at 350k or 80% of the window', async () => {
+    expect(contextColor(350_000, 1_000_000)).toBe('error')
     expect(contextColor(160_000, 200_000)).toBe('error')
   })
 
   test('a window of 0 falls back to the absolute thresholds', async () => {
     expect(contextColor(100, 0)).toBeUndefined()
-    expect(contextColor(300_000, 0)).toBe('warning')
+    expect(contextColor(250_000, 0)).toBe('warning')
   })
 })
 

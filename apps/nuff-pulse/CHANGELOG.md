@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Lowered the absolute context warning/error thresholds from 300k / 500k to 250k / 350k to match Dumb swimmer in `nuff-cc` and `nuff-copilot`.
+
 ## 1.1.2
 
 - `nuff-pulse.exe` carries the tray's pulse-ring icon, so Explorer, the taskbar, Task Manager and shortcuts show it instead of the generic program icon.

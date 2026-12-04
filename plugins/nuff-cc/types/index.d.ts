@@ -14,7 +14,7 @@ export type CacheState =
   | { kind: 'warm'; anchor: number }
   | { kind: 'cold' }
 
-/** A Dumb swimmer zone of the context size: below 300k, from 300k, from 500k. */
+/** A Dumb swimmer zone of the context size: below 250k, from 250k, from 350k. */
 export type Zone = 'clear' | 'drift' | 'dumb'
 
 /**

@@ -17,8 +17,8 @@ import tempfile
 import time
 from pathlib import Path
 
-DRIFT_TOKENS = 300_000
-DUMB_TOKENS = 500_000
+DRIFT_TOKENS = 250_000
+DUMB_TOKENS = 350_000
 NUDGE_EVERY = 10
 
 CLEAR = {"zone": "clear", "calls": 0}

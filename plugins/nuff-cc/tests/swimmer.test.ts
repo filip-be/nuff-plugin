@@ -6,12 +6,12 @@ import { CLEAR, isUsersOwn, reminderFor, swim, zoneOf } from '../hooks/swimmer'
 import type { SwimmerState } from '../types'
 
 describe('zoneOf', () => {
-  test('clear below 300k and when unknown, drift from 300k, dumb from 500k', async () => {
+  test('clear below 250k and when unknown, drift from 250k, dumb from 350k', async () => {
     expect(zoneOf(null)).toBe('clear')
-    expect(zoneOf(299_999)).toBe('clear')
-    expect(zoneOf(300_000)).toBe('drift')
-    expect(zoneOf(499_999)).toBe('drift')
-    expect(zoneOf(500_000)).toBe('dumb')
+    expect(zoneOf(249_999)).toBe('clear')
+    expect(zoneOf(250_000)).toBe('drift')
+    expect(zoneOf(349_999)).toBe('drift')
+    expect(zoneOf(350_000)).toBe('dumb')
   })
 })
 
@@ -31,44 +31,44 @@ function run(sizes: (number | null)[], from: SwimmerState = CLEAR): { state: Swi
 }
 
 describe('swim', () => {
-  test('nothing below 300k or while the size is unknown', async () => {
-    expect(run([0, 100_000, null, 299_999]).nudged).toEqual([])
+  test('nothing below 250k or while the size is unknown', async () => {
+    expect(run([0, 100_000, null, 249_999]).nudged).toEqual([])
   })
 
   test('one Drift Nudge per crossing, again after a drop', async () => {
-    const first = swim(CLEAR, 310_000)
+    const first = swim(CLEAR, 260_000)
     expect(first.nudge).toContain('Drift zone')
-    expect(first.nudge).toContain('310k')
+    expect(first.nudge).toContain('260k')
 
-    expect(run([310_000, 320_000, 400_000]).nudged).toEqual([0])
-    expect(run([310_000, 320_000, 50_000, 330_000]).nudged).toEqual([0, 3])
-    expect(run([310_000, null, 330_000]).nudged).toEqual([0, 2])
+    expect(run([260_000, 270_000, 340_000]).nudged).toEqual([0])
+    expect(run([260_000, 270_000, 50_000, 280_000]).nudged).toEqual([0, 3])
+    expect(run([260_000, null, 280_000]).nudged).toEqual([0, 2])
   })
 
   test('falling from the Dumb zone into the Drift zone sends no Drift Nudge', async () => {
-    expect(run([510_000, 450_000]).nudged).toEqual([0])
+    expect(run([360_000, 300_000]).nudged).toEqual([0])
   })
 
   test('the Dumb zone nudges on its first call and every 10th after it', async () => {
-    const first = swim(CLEAR, 520_000)
+    const first = swim(CLEAR, 370_000)
     expect(first.nudge).toContain('Dumb zone')
     expect(first.nudge).toContain('no change half-made')
     expect(first.nudge).toContain('Handoff')
     expect(first.nudge).toContain('.agents/PLAN.md')
     expect(first.nudge).toContain('/clear')
 
-    const sizes = Array.from({ length: 25 }, () => 520_000)
+    const sizes = Array.from({ length: 25 }, () => 370_000)
     expect(run(sizes).nudged).toEqual([0, 10, 20])
   })
 
-  test('the Nudges stop below 500k and start over on re-entry', async () => {
-    expect(run([510_000, 510_000, 100_000, 510_000]).nudged).toEqual([0, 3])
+  test('the Nudges stop below 350k and start over on re-entry', async () => {
+    expect(run([360_000, 360_000, 100_000, 360_000]).nudged).toEqual([0, 3])
   })
 
   test('a turn reset of the counter nudges the next call again', async () => {
-    const before = run([510_000, 510_000, 510_000]).state
+    const before = run([360_000, 360_000, 360_000]).state
     expect(before).toEqual({ zone: 'dumb', calls: 3 })
-    expect(swim({ ...before, calls: 0 }, 510_000).nudge).not.toBeNull()
+    expect(swim({ ...before, calls: 0 }, 360_000).nudge).not.toBeNull()
   })
 })
 
@@ -86,8 +86,8 @@ describe('prompt reminders', () => {
 
   test('a reminder in the Dumb zone only', async () => {
     expect(reminderFor(null)).toBeNull()
-    expect(reminderFor(450_000)).toBeNull()
-    expect(reminderFor(500_000)).toContain('still in the Dumb zone')
+    expect(reminderFor(349_999)).toBeNull()
+    expect(reminderFor(350_000)).toContain('still in the Dumb zone')
   })
 })
 
@@ -120,14 +120,14 @@ describe('hooks', () => {
 
     expect(await bash($)).toEqual([])
 
-    size.tokens = 350_000
+    size.tokens = 280_000
     expect(await bash($, 'agent-1')).toEqual([])
     const drift = await bash($)
     expect(drift).toHaveLength(1)
     expect(drift[0]).toContain('Drift zone')
     expect(await bash($)).toEqual([])
 
-    size.tokens = 600_000
+    size.tokens = 400_000
     expect((await bash($))[0]).toContain('Dumb zone')
     for (let i = 0; i < 9; i++) {
       expect(await bash($)).toEqual([])
@@ -138,8 +138,8 @@ describe('hooks', () => {
     expect((await bash($))[0]).toContain('Dumb zone')
   })
 
-  test('a typed prompt in the Dumb zone carries a reminder; peers and prompts below 500k do not', async ($, on) => {
-    const size: { tokens?: number } = { tokens: 600_000 }
+  test('a typed prompt in the Dumb zone carries a reminder; peers and prompts below 350k do not', async ($, on) => {
+    const size: { tokens?: number } = { tokens: 400_000 }
     engine(on, size)
 
     const typed = await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } } as never)

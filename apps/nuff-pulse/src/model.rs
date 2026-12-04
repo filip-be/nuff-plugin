@@ -262,15 +262,15 @@ pub enum Level {
     Red,
 }
 
-/// Context: amber ≥ 60 % (or ≥ 300k), red ≥ 80 % (or ≥ 500k).
+/// Context: amber ≥ 60 % (or ≥ 250k), red ≥ 80 % (or ≥ 350k).
 pub fn context_level(tokens: u64, window: Option<u64>) -> Level {
     let pct = window
         .filter(|w| *w > 0)
         .map(|w| tokens as f64 / w as f64)
         .unwrap_or(0.0);
-    if pct >= 0.8 || tokens >= 500_000 {
+    if pct >= 0.8 || tokens >= 350_000 {
         Level::Red
-    } else if pct >= 0.6 || tokens >= 300_000 {
+    } else if pct >= 0.6 || tokens >= 250_000 {
         Level::Amber
     } else {
         Level::Ok
@@ -309,7 +309,7 @@ impl Config {
 
 /// Only windows the model name itself states. Claude transcripts do not
 /// record the window, and current Claude models run past 200k, so unknown
-/// windows fall back to the absolute thresholds (300k / 500k) unless the
+/// windows fall back to the absolute thresholds (250k / 350k) unless the
 /// settings name one.
 fn builtin_window(model: &str) -> Option<u64> {
     model.contains("[1m]").then_some(1_000_000)
@@ -797,8 +797,10 @@ mod tests {
         assert_eq!(context_level(100_000, Some(200_000)), Level::Ok);
         assert_eq!(context_level(120_000, Some(200_000)), Level::Amber);
         assert_eq!(context_level(160_000, Some(200_000)), Level::Red);
-        assert_eq!(context_level(300_000, None), Level::Amber);
-        assert_eq!(context_level(500_000, Some(1_000_000)), Level::Red);
+        assert_eq!(context_level(249_999, None), Level::Ok);
+        assert_eq!(context_level(250_000, None), Level::Amber);
+        assert_eq!(context_level(349_999, Some(1_000_000)), Level::Amber);
+        assert_eq!(context_level(350_000, Some(1_000_000)), Level::Red);
         assert_eq!(cache_level(16.0 * 60.0), Level::Ok);
         assert_eq!(cache_level(60.0), Level::Amber);
         assert_eq!(cache_level(0.0), Level::Red);

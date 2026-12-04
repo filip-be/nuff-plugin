@@ -10,9 +10,9 @@ The **context size** is the input tokens the main conversation's last request se
 
 | Zone | Context size | What the agent is told |
 | ---- | ------------ | ---------------------- |
-| clear | under 300k, or not known yet | nothing |
-| **Drift zone** | 300k and over | it is heading toward the Dumb zone: steer toward a stopping point and don't start large new work |
-| **Dumb zone** | 500k and over | stop at the next safe point, write a Handoff, then stop and offer you `/clear` |
+| clear | under 250k, or not known yet | nothing |
+| **Drift zone** | 250k and over | it is heading toward the Dumb zone: steer toward a stopping point and don't start large new work |
+| **Dumb zone** | 350k and over | stop at the next safe point, write a Handoff, then stop and offer you `/clear` |
 
 The thresholds are absolute: the model's context window size does not change them.
 
@@ -26,13 +26,13 @@ The agent cannot run `/clear` itself, so it offers it to you.
 **Nudges** are notes only the model reads; you never see them in the conversation timeline, and they never block anything. The agent chooses where to stop.
 
 - **After a tool call (`postToolUse`)** of the main conversation (returned as `additionalContext`):
-  - a Drift Nudge each time the context size crosses up through 300k (falling back from the Dumb zone does not send one)
+  - a Drift Nudge each time the context size crosses up through 250k (falling back from the Dumb zone does not send one)
   - in the Dumb zone, a Nudge on the first call and on every 10th call after it; the count starts again each turn
   - subagent tool calls (`agentId` present) and failed tool calls neither carry a Nudge nor advance the count
 - **On your prompt (`userPromptTransformed`)** in the Dumb zone (appended to `modifiedTransformedPrompt`): a reminder to do what you asked, keep it small, refresh the Handoff and offer `/clear` again. Slash commands (prompts starting with `/`) and system notifications get nothing.
 - **Turn end (`agentStop`)**: resets the per-turn tool-call counter for the next turn.
 - **Session end (`sessionEnd`)**: removes the session's state file.
-- **`/clear` or `/compact`**: `/clear` starts a fresh session; after compaction (`session.compaction_complete`), once the context size is back under 500k the Nudges stop, and climbing back over a threshold sends them again.
+- **`/clear` or `/compact`**: `/clear` starts a fresh session; after compaction (`session.compaction_complete`), once the context size is back under 350k the Nudges stop, and climbing back over a threshold sends them again.
 
 Per-session state (current zone and turn call counter) is kept in `$COPILOT_PLUGIN_DATA/swimmer/<sessionId>.json` (or the OS temp directory when `$COPILOT_PLUGIN_DATA` is unset) under a short file lock. Every hook fails open and exits `0`.
 

@@ -47,17 +47,17 @@ def usage_event(
 class PureSwimmerTests(unittest.TestCase):
     def test_zone_of(self):
         self.assertEqual(swimmer.zone_of(None), "clear")
-        self.assertEqual(swimmer.zone_of(299_999), "clear")
-        self.assertEqual(swimmer.zone_of(300_000), "drift")
-        self.assertEqual(swimmer.zone_of(499_999), "drift")
-        self.assertEqual(swimmer.zone_of(500_000), "dumb")
+        self.assertEqual(swimmer.zone_of(249_999), "clear")
+        self.assertEqual(swimmer.zone_of(250_000), "drift")
+        self.assertEqual(swimmer.zone_of(349_999), "drift")
+        self.assertEqual(swimmer.zone_of(350_000), "dumb")
 
     def test_format_tokens(self):
         self.assertEqual(swimmer.format_tokens(0), "0")
         self.assertEqual(swimmer.format_tokens(999), "999")
         self.assertEqual(swimmer.format_tokens(1_000), "1k")
         self.assertEqual(swimmer.format_tokens(173_999), "173k")
-        self.assertEqual(swimmer.format_tokens(500_000), "500k")
+        self.assertEqual(swimmer.format_tokens(350_000), "350k")
 
     def _run_sequence(self, sizes, start=None):
         state = dict(start or swimmer.CLEAR)
@@ -69,38 +69,38 @@ class PureSwimmerTests(unittest.TestCase):
         return state, nudged
 
     def test_swim_clear_and_unknown(self):
-        _, nudged = self._run_sequence([0, 100_000, None, 299_999])
+        _, nudged = self._run_sequence([0, 100_000, None, 249_999])
         self.assertEqual(nudged, [])
 
     def test_swim_drift_crossing(self):
-        _, nudge = swimmer.swim(swimmer.CLEAR, 310_000)
+        _, nudge = swimmer.swim(swimmer.CLEAR, 260_000)
         self.assertIn("Drift zone", nudge)
-        self.assertIn("310k", nudge)
+        self.assertIn("260k", nudge)
         self.assertIn("nuff-copilot:", nudge)
 
-        self.assertEqual(self._run_sequence([310_000, 320_000, 400_000])[1], [0])
-        self.assertEqual(self._run_sequence([310_000, 320_000, 50_000, 330_000])[1], [0, 3])
-        self.assertEqual(self._run_sequence([310_000, None, 330_000])[1], [0, 2])
+        self.assertEqual(self._run_sequence([260_000, 270_000, 340_000])[1], [0])
+        self.assertEqual(self._run_sequence([260_000, 270_000, 50_000, 280_000])[1], [0, 3])
+        self.assertEqual(self._run_sequence([260_000, None, 280_000])[1], [0, 2])
 
     def test_swim_falling_from_dumb_to_drift_no_nudge(self):
-        self.assertEqual(self._run_sequence([510_000, 450_000])[1], [0])
+        self.assertEqual(self._run_sequence([360_000, 300_000])[1], [0])
 
     def test_swim_dumb_every_10th_call(self):
-        _, nudge = swimmer.swim(swimmer.CLEAR, 520_000)
+        _, nudge = swimmer.swim(swimmer.CLEAR, 370_000)
         self.assertIn("Dumb zone", nudge)
         self.assertIn("no change half-made", nudge)
         self.assertIn("Handoff", nudge)
         self.assertIn(".agents/PLAN.md", nudge)
         self.assertIn("/clear", nudge)
 
-        _, nudged = self._run_sequence([520_000] * 25)
+        _, nudged = self._run_sequence([370_000] * 25)
         self.assertEqual(nudged, [0, 10, 20])
 
     def test_swim_reentry_and_turn_reset(self):
-        self.assertEqual(self._run_sequence([510_000, 510_000, 100_000, 510_000])[1], [0, 3])
-        before, _ = self._run_sequence([510_000, 510_000, 510_000])
+        self.assertEqual(self._run_sequence([360_000, 360_000, 100_000, 360_000])[1], [0, 3])
+        before, _ = self._run_sequence([360_000, 360_000, 360_000])
         self.assertEqual(before, {"zone": "dumb", "calls": 3})
-        _, nudge = swimmer.swim({**before, "calls": 0}, 510_000)
+        _, nudge = swimmer.swim({**before, "calls": 0}, 360_000)
         self.assertIsNotNone(nudge)
 
     def test_prompt_filters_and_reminders(self):
@@ -112,8 +112,8 @@ class PureSwimmerTests(unittest.TestCase):
         self.assertFalse(swimmer.is_users_own(None))
 
         self.assertIsNone(swimmer.reminder_for(None))
-        self.assertIsNone(swimmer.reminder_for(450_000))
-        self.assertIn("still in the Dumb zone", swimmer.reminder_for(500_000))
+        self.assertIsNone(swimmer.reminder_for(349_999))
+        self.assertIn("still in the Dumb zone", swimmer.reminder_for(350_000))
 
 
 class EventsLogTests(unittest.TestCase):
@@ -180,12 +180,12 @@ class HookHandlerTests(unittest.TestCase):
                     payload["agentId"] = agent_id
                 return swimmer.handle("postToolUse", payload, home=home, folder=state)
 
-            # Below 300k: no nudge
+            # Below 250k: no nudge
             write_events(home, sid, [usage_event(100_000)])
             self.assertIsNone(tool_call())
 
             # Enter Drift zone: subagent ignored, first main call nudges, second doesn't
-            write_events(home, sid, [usage_event(350_000)])
+            write_events(home, sid, [usage_event(280_000)])
             self.assertIsNone(tool_call(agent_id="explore-1"))
             self.assertIsNone(tool_call(result_type="failure"))
             drift = tool_call()
@@ -194,7 +194,7 @@ class HookHandlerTests(unittest.TestCase):
             self.assertIsNone(tool_call())
 
             # Enter Dumb zone: nudges on call 1 and call 11
-            write_events(home, sid, [usage_event(600_000)])
+            write_events(home, sid, [usage_event(400_000)])
             first_dumb = tool_call()
             self.assertIn("Dumb zone", first_dumb["additionalContext"])
             for _ in range(9):
@@ -238,7 +238,7 @@ class HookHandlerTests(unittest.TestCase):
             home = root / "copilot"
             plugin_data = root / "plugin-data"
             sid = "cli-test-1"
-            write_events(home, sid, [usage_event(340_000)])
+            write_events(home, sid, [usage_event(280_000)])
 
             env = {
                 **__import__("os").environ,
