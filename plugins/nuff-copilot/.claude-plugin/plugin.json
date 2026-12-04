@@ -1,0 +1,21 @@
+{
+    "name": "nuff-copilot",
+    "version": "1.0.0",
+    "description": "GitHub Copilot only (Copilot CLI and the GitHub Copilot app): Dumb swimmer hooks that nudge the agent toward a stopping point from 300k tokens of context and, from 500k, to write a handoff and offer /clear.",
+    "author": {
+        "name": "filip-be"
+    },
+    "homepage": "https://github.com/filip-be/nuff-plugin",
+    "repository": "https://github.com/filip-be/nuff-plugin",
+    "license": "MIT",
+    "keywords": [
+        "ai",
+        "ai-agent",
+        "enough",
+        "nuff",
+        "hooks",
+        "copilot",
+        "swimmer",
+        "context"
+    ]
+}
