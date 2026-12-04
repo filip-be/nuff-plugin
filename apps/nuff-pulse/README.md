@@ -63,6 +63,8 @@ cargo run --release -- --watch
 
 The widget works without the hook plugins, with less precise state: Done is then inferred from the log and its alert waits 3 s for further activity.
 
+A Claude session that ends its turn while subagents or shell commands it sent to the background still run stays Working (“Waiting for subagents”, “Waiting for 2 background commands”), whatever the status file and hooks say: the transcript tells it when each one reports back or is stopped. A background command that never finishes, such as a dev server, keeps the session Working until it is stopped, or until 2 hours pass without activity.
+
 It only reads session files, except for deleting hook files of sessions that ended more than 24 hours ago (or that were untouched for 7 days).
 
 ## Resources

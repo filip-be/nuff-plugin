@@ -44,6 +44,9 @@ pub struct ClaudeLog {
     /// State derived from the transcript alone.
     pub sig: Option<Sig>,
     open: Vec<OpenTool>,
+    /// Background tasks whose task notification has not arrived yet: agents
+    /// (`true`) and shell commands (`false`), by task id.
+    background: Vec<(String, bool)>,
 }
 
 impl ClaudeLog {
@@ -64,15 +67,49 @@ impl ClaudeLog {
     /// and the tail of a log whose middle was skipped.
     pub fn forget_open(&mut self) {
         self.open.clear();
+        self.background.clear();
         self.sig = None;
     }
 
-    /// Running Agent/Task tool calls.
+    /// Running subagents: Agent/Task tool calls still open and agents
+    /// launched in the background that have not reported back.
     pub fn subagents(&self) -> usize {
         self.open
             .iter()
             .filter(|t| t.name == "Agent" || t.name == "Task")
             .count()
+            + self.background_agents()
+    }
+
+    /// Background agents still running.
+    pub fn background_agents(&self) -> usize {
+        self.background.iter().filter(|(_, agent)| *agent).count()
+    }
+
+    /// Background shell commands still running.
+    pub fn background_commands(&self) -> usize {
+        self.background.len() - self.background_agents()
+    }
+
+    /// Background agents and shell commands still running.
+    pub fn background(&self) -> usize {
+        self.background.len()
+    }
+
+    /// What a turn that ended is still waiting on: `subagents`,
+    /// `2 background commands`, `subagents and 1 background command`. The
+    /// subagent count is shown on its own.
+    pub fn waiting_on(&self) -> Option<String> {
+        let commands = match self.background_commands() {
+            0 => None,
+            1 => Some("1 background command".to_string()),
+            n => Some(format!("{n} background commands")),
+        };
+        match (self.background_agents() > 0, commands) {
+            (true, Some(c)) => Some(format!("subagents and {c}")),
+            (true, None) => Some("subagents".into()),
+            (false, c) => c,
+        }
     }
 
     /// The most recent tool call still running, else `None`.
@@ -101,6 +138,9 @@ impl ClaudeLog {
             "cost-state" => self.cost_usd = util::f(v, "totalCostUSD"),
             "permission-mode" => {
                 self.permission_mode = util::s(v, "permissionMode").map(str::to_string)
+            }
+            "queue-operation" if util::s(v, "operation") == Some("enqueue") => {
+                self.task_notification(util::s(v, "content").unwrap_or(""), t)
             }
             _ => {}
         }
@@ -150,6 +190,7 @@ impl ClaudeLog {
                             if let Some(id) = util::s(b, "tool_use_id") {
                                 self.open.retain(|o| o.id != id);
                             }
+                            self.background_result(v.get("toolUseResult"));
                             if let Some(Value::Array(inner)) = b.get("content") {
                                 for x in inner {
                                     if let Some(s) = util::s(x, "text") {
@@ -244,9 +285,49 @@ impl ClaudeLog {
         }
         let Some(t) = t else { return };
         let stop = util::s(msg, "stop_reason");
-        if matches!(stop, Some("end_turn") | Some("stop_sequence")) && self.open.is_empty() {
+        let ended = matches!(stop, Some("end_turn") | Some("stop_sequence"));
+        if ended && self.open.is_empty() && self.background.is_empty() {
             self.set(t, State::Done, None, true);
+        } else if ended && self.open.is_empty() {
+            self.set(t, State::Working, Some(WAITING_REASON), false);
         } else {
+            self.set(t, State::Working, None, false);
+        }
+    }
+
+    /// A tool result's `toolUseResult`: a background agent launched
+    /// (`async_launched`), a shell command sent to the background
+    /// (`backgroundTaskId`) or a background task stopped (TaskStop).
+    fn background_result(&mut self, result: Option<&Value>) {
+        let Some(r) = result.filter(|r| r.is_object()) else {
+            return;
+        };
+        let started = if util::s(r, "status") == Some("async_launched") {
+            util::s(r, "agentId").map(|id| (id, true))
+        } else {
+            util::s(r, "backgroundTaskId").map(|id| (id, false))
+        };
+        if let Some((id, agent)) = started {
+            if !self.background.iter().any(|(b, _)| b == id) {
+                self.background.push((id.to_string(), agent));
+            }
+        } else if let Some(id) = util::s(r, "task_id") {
+            self.background.retain(|(b, _)| b != id);
+        }
+    }
+
+    /// A queued `<task-notification>`: the background agent or command it
+    /// names stopped (completed, failed or killed). The main agent wakes to read it, so
+    /// the session works again.
+    fn task_notification(&mut self, content: &str, t: Option<f64>) {
+        let Some(id) = between(content, "<task-id>", "</task-id>") else {
+            return;
+        };
+        let before = self.background.len();
+        self.background.retain(|(b, _)| b != id);
+        if self.background.len() < before
+            && let Some(t) = t
+        {
             self.set(t, State::Working, None, false);
         }
     }
@@ -263,6 +344,16 @@ impl ClaudeLog {
             provisional,
         });
     }
+}
+
+/// Reason of a Working state held because the turn ended while background
+/// agents or shell commands still run.
+pub const WAITING_REASON: &str = "background";
+
+fn between<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {
+    let start = text.find(open)? + open.len();
+    let len = text[start..].find(close)?;
+    Some(text[start..start + len].trim()).filter(|x| !x.is_empty())
 }
 
 /// `Bash: git status`, `Read: main.rs`, `Agent: Count files`.
@@ -430,6 +521,59 @@ mod tests {
             log.sig.as_ref().unwrap().reason.as_deref(),
             Some("interrupted")
         );
+    }
+
+    #[test]
+    fn background_agents_keep_the_turn_working() {
+        let mut log = ClaudeLog::new();
+        log.apply(&rec(r#"{"type":"user","timestamp":"2025-11-24T16:00:00Z","message":{"role":"user","content":"Migrate the views"}}"#));
+        for (n, id) in [("1", "a1"), ("2", "a2")] {
+            log.apply(&rec(&format!(r#"{{"type":"assistant","timestamp":"2025-11-24T16:00:0{n}Z","message":{{"model":"claude-x","stop_reason":"tool_use","content":[{{"type":"tool_use","id":"t{n}","name":"Agent","input":{{"description":"Worker {n}","run_in_background":true}}}}]}}}}"#)));
+            log.apply(&rec(&format!(r#"{{"type":"user","timestamp":"2025-11-24T16:00:0{n}Z","toolUseResult":{{"isAsync":true,"status":"async_launched","agentId":"{id}"}},"message":{{"content":[{{"type":"tool_result","tool_use_id":"t{n}","content":[{{"type":"text","text":"Async agent launched successfully."}}]}}]}}}}"#)));
+        }
+        assert_eq!(log.subagents(), 2);
+        log.apply(&rec(r#"{"type":"assistant","timestamp":"2025-11-24T16:00:03Z","message":{"model":"claude-x","stop_reason":"end_turn","content":[{"type":"text","text":"Waiting for the workers."}]}}"#));
+        let sig = log.sig.clone().unwrap();
+        assert_eq!(
+            (sig.state, sig.reason.as_deref()),
+            (State::Working, Some(WAITING_REASON))
+        );
+        // A notification for another task changes nothing.
+        log.apply(&rec(r#"{"type":"queue-operation","operation":"enqueue","timestamp":"2025-11-24T16:00:04Z","content":"<task-notification>\nnuff-cc: a hook was skipped.\n</task-notification>"}"#));
+        assert_eq!(log.background_agents(), 2);
+        // The first worker reports: the main agent wakes to read it.
+        log.apply(&rec(r#"{"type":"queue-operation","operation":"enqueue","timestamp":"2025-11-24T16:00:05Z","content":"<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n</task-notification>"}"#));
+        assert_eq!(log.background_agents(), 1);
+        assert_eq!(log.sig.as_ref().unwrap().reason, None);
+        // The second is stopped with TaskStop.
+        log.apply(&rec(r#"{"type":"assistant","timestamp":"2025-11-24T16:00:06Z","message":{"model":"claude-x","stop_reason":"tool_use","content":[{"type":"tool_use","id":"t3","name":"TaskStop","input":{"task_id":"a2"}}]}}"#));
+        log.apply(&rec(r#"{"type":"user","timestamp":"2025-11-24T16:00:07Z","toolUseResult":{"message":"Successfully stopped task: a2","task_id":"a2","task_type":"local_agent"},"message":{"content":[{"type":"tool_result","tool_use_id":"t3","content":"stopped"}]}}"#));
+        assert_eq!(log.subagents(), 0);
+        assert_eq!(log.waiting_on(), None);
+        log.apply(&rec(r#"{"type":"assistant","timestamp":"2025-11-24T16:00:08Z","message":{"model":"claude-x","stop_reason":"end_turn","content":[{"type":"text","text":"All done."}]}}"#));
+        assert_eq!(log.sig.as_ref().unwrap().state, State::Done);
+    }
+
+    #[test]
+    fn background_commands_keep_the_turn_working() {
+        let mut log = ClaudeLog::new();
+        log.apply(&rec(r#"{"type":"user","timestamp":"2025-11-24T16:00:00Z","message":{"role":"user","content":"Review the change"}}"#));
+        log.apply(&rec(r#"{"type":"user","timestamp":"2025-11-24T16:00:01Z","toolUseResult":{"status":"async_launched","agentId":"a1"},"message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"launched"}]}}"#));
+        for (n, id) in [("2", "b1"), ("3", "b2")] {
+            log.apply(&rec(&format!(r#"{{"type":"user","timestamp":"2025-11-24T16:00:0{n}Z","toolUseResult":{{"stdout":"","stderr":"","interrupted":false,"backgroundTaskId":"{id}"}},"message":{{"content":[{{"type":"tool_result","tool_use_id":"t{n}","content":"Command running in background"}}]}}}}"#)));
+        }
+        assert_eq!((log.subagents(), log.background()), (1, 3));
+        assert_eq!(
+            log.waiting_on().as_deref(),
+            Some("subagents and 2 background commands")
+        );
+        log.apply(&rec(r#"{"type":"assistant","timestamp":"2025-11-24T16:00:04Z","message":{"model":"claude-x","stop_reason":"end_turn","content":[{"type":"text","text":"Waiting for the reviewers."}]}}"#));
+        assert_eq!(log.sig.as_ref().unwrap().state, State::Working);
+        log.apply(&rec(r#"{"type":"queue-operation","operation":"enqueue","timestamp":"2025-11-24T16:00:05Z","content":"<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n</task-notification>"}"#));
+        log.apply(&rec(r#"{"type":"queue-operation","operation":"enqueue","timestamp":"2025-11-24T16:00:06Z","content":"<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>"}"#));
+        assert_eq!(log.waiting_on().as_deref(), Some("1 background command"));
+        log.apply(&rec(r#"{"type":"queue-operation","operation":"enqueue","timestamp":"2025-11-24T16:00:07Z","content":"<task-notification>\n<task-id>b2</task-id>\n<status>failed</status>\n</task-notification>"}"#));
+        assert_eq!(log.background(), 0);
     }
 
     #[test]
