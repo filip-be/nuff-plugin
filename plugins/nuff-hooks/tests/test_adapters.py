@@ -43,6 +43,14 @@ class Copilot(unittest.TestCase):
         self.assertEqual(self.decide("apply_patch", "*** Begin Patch\n*** Add File: C:\\x\n+x\n*** End Patch\n"), "deny")
         self.assertEqual(self.decide("powershell", {"command": "Get-ChildItem"}), "allow")
 
+    def test_relative_paths_with_extended_length_cwd(self):
+        event = {"sessionId": "s1", "cwd": "\\\\?\\" + WORKSPACE, "toolName": "glob", "toolArgs": {"pattern": "**/*", "paths": "apps/nuff-pulse"}}
+        with mock.patch.dict("os.environ", {"COPILOT_PROJECT_DIR": WORKSPACE, "USERPROFILE": NO_HOME, **LOCAL}), \
+                mock.patch.object(copilot.core, "WINDOWS", True):
+            self.assertEqual(copilot.decide(event, event["toolArgs"]).kind, "allow")
+            edit_event = {**event, "toolName": "edit", "toolArgs": {"path": "web\\activity.ts"}}
+            self.assertEqual(copilot.decide(edit_event, edit_event["toolArgs"]).kind, "allow")
+
 
 class ClaudeCode(unittest.TestCase):
     def decide(self, tool, args, windows=True, cloud=None):
