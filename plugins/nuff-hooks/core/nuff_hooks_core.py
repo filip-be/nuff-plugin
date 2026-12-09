@@ -139,6 +139,9 @@ def _absolute(path: str, cwd: str, shell: str) -> str | None:
         if not path.startswith("/"):
             path = posixpath.join(cwd, path)
         return "/" + posixpath.normpath(path).lstrip("/")  # `//x` is `/x` on Linux and macOS
+    extended = re.match(r"^(?:\\\\\?\\|//\?/)([A-Za-z]:[\\/].*)", path)
+    if extended:
+        path = extended.group(1)
     if path.startswith(("\\\\", "//")):
         drive = re.match(r"^//([A-Za-z])(?:/|$)(.*)", path) if shell == "bash" else None
         if not drive:
@@ -153,7 +156,10 @@ def _absolute(path: str, cwd: str, shell: str) -> str | None:
         else:
             return OUTSIDE  # Git Bash's own tree (/usr, /etc, ...) lives on C:
     if not re.match(r"^[A-Za-z]:[\\/]", path):
-        path = ntpath.join(_absolute(cwd, "C:\\", "bash") or cwd, path)
+        base = _absolute(cwd, "C:\\", "bash") or cwd
+        if base == OUTSIDE:
+            return OUTSIDE
+        path = ntpath.join(base, path)
     return ntpath.normpath(path)
 
 
@@ -204,9 +210,12 @@ def _resolve_one(token: str, original: str, ctx: Context, cwd: str, shell: str) 
 def _under(path: str, root: str) -> bool:
     if path == OUTSIDE:
         return False
+    root_abs = _absolute(root, "C:\\" if WINDOWS else "/", "bash") or root
+    if root_abs == OUTSIDE:
+        return False
     paths = _p()
     path = paths.normcase(path)
-    root = paths.normcase(_absolute(root, "C:\\" if WINDOWS else "/", "bash") or root)
+    root = paths.normcase(root_abs)
     if root.endswith(paths.sep):
         return path.startswith(root)
     return path == root or path.startswith(root + paths.sep)
@@ -1006,7 +1015,8 @@ def _removal_targets(segment: Segment, shell: str) -> list[str] | None:
 
 def session_trash(ctx: Context) -> str:
     """Trash folder of this session: <Trash>/<Workspace leaf name>/<session id>."""
-    leaf = _p().basename(_p().normpath(ctx.workspace)) or "workspace"
+    workspace = _absolute(ctx.workspace, "C:\\" if WINDOWS else "/", "bash") or ctx.workspace
+    leaf = _p().basename(_p().normpath(workspace)) or "workspace"
     session = re.sub(r"[^\w.-]", "_", ctx.session_id or "") or "unknown-session"
     return _p().join(trash_dir(ctx), leaf, session)
 
@@ -1054,7 +1064,8 @@ def _rewrite(segment: Segment, shell: str, ctx: Context, cwd: str) -> Decision:
                 raise _Deny(f"removing anything inside {trash_dir(ctx)} is not allowed; only the user empties Trash")
             if not in_write_zone(match, ctx):
                 raise _Deny(f"removing '{token}' is not allowed: {_write_zone_text(ctx)}")
-            if _p().normcase(match) == _p().normcase(_p().normpath(ctx.workspace)):
+            workspace = _absolute(ctx.workspace, "C:\\" if WINDOWS else "/", "bash") or _p().normpath(ctx.workspace)
+            if _p().normcase(match) == _p().normcase(workspace):
                 raise _Deny("removing the Workspace itself is not allowed")
             if os.path.lexists(match) and match not in sources:
                 sources.append(match)

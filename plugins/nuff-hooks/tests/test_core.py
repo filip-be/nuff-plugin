@@ -101,6 +101,23 @@ class FileTools(WindowsCase):
         self.assertEqual(core.check_patch(delete, ctx()).kind, "deny")
         self.assertEqual(core.check_patch(relative, ctx()).kind, "allow")
 
+    def test_extended_length_paths(self):
+        ext_ws = "\\\\?\\" + WORKSPACE
+        for workspace, cwd in ((WORKSPACE, ext_ws), (ext_ws, WORKSPACE), (ext_ws, ext_ws)):
+            with self.subTest(workspace=workspace, cwd=cwd):
+                c = ctx(workspace=workspace, cwd=cwd)
+                self.assertEqual(core.check_read("apps/nuff-pulse", c).kind, "allow")
+                self.assertEqual(core.check_write("web\\activity.ts", c).kind, "allow")
+                self.assertEqual(core.check_write(WORKSPACE + "\\web\\activity.ts", c).kind, "allow")
+                self.assertEqual(core.check_write(ext_ws + "\\web\\activity.ts", c).kind, "allow")
+                self.assertEqual(core.check_write("..\\other\\a.ts", c).kind, "deny")
+                self.assertEqual(core.check_read("\\\\?\\C:\\Windows\\win.ini", c).kind, "deny")
+                self.assertEqual(core.check_read("\\\\?\\UNC\\server\\share\\x", c).kind, "deny")
+                self.assertEqual(core.check_read("\\\\.\\PhysicalDrive0", c).kind, "deny")
+        unc = ctx(workspace="\\\\server\\share\\proj", cwd="\\\\server\\share\\proj")
+        self.assertEqual(core.check_read("a.txt", unc).kind, "deny")
+        self.assertEqual(core.check_write("a.txt", unc).kind, "deny")
+
 
 class Shell(WindowsCase):
     def assertShell(self, cases, shell):
