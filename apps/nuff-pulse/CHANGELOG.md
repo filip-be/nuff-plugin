@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.5
+
+- Fixed Copilot session context size double-counting cached tokens: `session.usage_record` `inputTokens` already includes `cacheReadTokens` and `cacheWriteTokens`, so Pulse now reads `inputTokens` directly (and updates on `session.compaction_complete`).
+
 ## 1.1.4
 
 - Lowered the absolute context warning/error thresholds from 300k / 500k to 250k / 350k to match Dumb swimmer in `nuff-cc` and `nuff-copilot`.

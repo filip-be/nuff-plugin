@@ -131,7 +131,9 @@ pub struct CopilotLog {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub permission_mode: Option<String>,
-    /// input + cache read + cache write of the last main-thread request.
+    /// Input tokens of the last main-thread request (`usage.inputTokens`,
+    /// which in Copilot already includes cached reads and writes), or the
+    /// post-compaction size after compaction.
     pub context_tokens: Option<u64>,
     /// True when `context_tokens` comes from `session.shutdown currentTokens`.
     pub context_approx: bool,
@@ -158,7 +160,9 @@ pub struct CopilotLog {
 }
 
 fn is_subagent(v: &Value, data: &Value) -> bool {
-    util::s(v, "agentId").is_some() || util::s(data, "parentToolCallId").is_some()
+    util::s(v, "agentId").is_some()
+        || util::s(data, "parentToolCallId").is_some()
+        || util::s(&data["usage"], "parentToolCallId").is_some()
 }
 
 impl CopilotLog {
@@ -439,11 +443,11 @@ impl CopilotLog {
             }
             "session.usage_record" => {
                 let usage = data.get("usage").unwrap_or(&Value::Null);
-                let input = util::u(usage, "inputTokens").unwrap_or(0);
-                let read = util::u(usage, "cacheReadTokens").unwrap_or(0);
-                let write = util::u(usage, "cacheWriteTokens").unwrap_or(0);
-                if input + read + write > 0 {
-                    self.context_tokens = Some(input + read + write);
+                if util::s(usage, "interactionType") == Some("conversation-subagent") {
+                    return;
+                }
+                if let Some(input) = util::u(usage, "inputTokens").filter(|&n| n > 0) {
+                    self.context_tokens = Some(input);
                     self.context_approx = false;
                 }
                 if let Some(m) = util::s(usage, "model") {
@@ -458,6 +462,14 @@ impl CopilotLog {
                     util::s(usage, "cacheExpiresAt").and_then(util::parse_iso);
                 if let Some(t) = t {
                     self.last_request_t = Some(t);
+                }
+            }
+            "session.compaction_complete" | "compaction_complete" => {
+                if data.get("success").and_then(Value::as_bool) != Some(false) {
+                    self.context_tokens = ["postCompactionTokens", "currentTokens", "tokensAfter"]
+                        .into_iter()
+                        .find_map(|field| util::u(data, field).filter(|&n| n > 0));
+                    self.context_approx = false;
                 }
             }
             "session.usage_checkpoint" => {
@@ -702,8 +714,9 @@ mod tests {
         assert_eq!(log.repository.as_deref(), Some("owner/project"));
         // Main-thread model, not the subagent's.
         assert_eq!(log.model.as_deref(), Some("gpt-6.1-sol"));
-        // Last main-thread usage record: 22474 + 22379 + 92.
-        assert_eq!(log.context_tokens, Some(22474 + 22379 + 92));
+        // Last main-thread usage record: inputTokens already includes
+        // cacheReadTokens (22379) and cacheWriteTokens (92).
+        assert_eq!(log.context_tokens, Some(22474));
         assert!(!log.context_approx);
         assert_eq!(log.subagents(), 0);
         assert_eq!(log.nano_aiu(), Some(6657742000));
@@ -917,9 +930,53 @@ mod tests {
         log.apply(&ev("session.usage_record", "30", r#"{"usage":{"model":"claude-x","inputTokens":5,"cacheReadTokens":1,"cacheWriteTokens":1}}"#));
         let req = util::parse_iso("2025-11-24T16:00:30Z").unwrap();
         assert_eq!(log.cache_expires(), Some(req + 300.0));
-        assert_eq!(log.context_tokens, Some(7));
+        assert_eq!(log.context_tokens, Some(5));
         assert_eq!(default_ttl("gpt-6.1"), 1800.0);
         assert_eq!(default_ttl("claude-sonnet"), 300.0);
+    }
+
+    #[test]
+    fn context_tokens_ignore_non_conversation_usage_and_update_on_compaction() {
+        let mut log = CopilotLog::new();
+        log.apply(&ev(
+            "session.usage_record",
+            "10",
+            r#"{"usage":{"model":"gpt-6.2-sol","inputTokens":108955,"cacheReadTokens":46571,"cacheWriteTokens":62381,"interactionType":"conversation-agent"}}"#,
+        ));
+        assert_eq!(log.context_tokens, Some(108_955));
+
+        // Subagent / auxiliary usage records must not overwrite main-thread context.
+        log.apply(&ev(
+            "session.usage_record",
+            "11",
+            r#"{"usage":{"model":"gpt-5.6-luna","inputTokens":4000,"parentToolCallId":"tc-1"}}"#,
+        ));
+        log.apply(&ev(
+            "session.usage_record",
+            "12",
+            r#"{"usage":{"model":"gpt-5.6-luna","inputTokens":3000,"interactionType":"conversation-subagent"}}"#,
+        ));
+        assert_eq!(log.context_tokens, Some(108_955));
+        assert_eq!(log.model.as_deref(), Some("gpt-6.2-sol"));
+
+        // Failed compaction leaves context intact; successful compaction updates or clears it.
+        log.apply(&ev(
+            "session.compaction_complete",
+            "13",
+            r#"{"success":false,"postCompactionTokens":12000}"#,
+        ));
+        assert_eq!(log.context_tokens, Some(108_955));
+
+        log.apply(&ev(
+            "session.compaction_complete",
+            "14",
+            r#"{"success":true,"postCompactionTokens":53942}"#,
+        ));
+        assert_eq!(log.context_tokens, Some(53_942));
+        assert!(!log.context_approx);
+
+        log.apply(&ev("session.compaction_complete", "15", r#"{}"#));
+        assert_eq!(log.context_tokens, None);
     }
 
     #[test]
