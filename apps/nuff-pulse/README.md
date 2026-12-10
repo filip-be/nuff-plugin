@@ -8,7 +8,7 @@ The floating bar, collapsed to a pill and expanded to the session list:
 
 <img src="docs/screenshots/bar-pill.png" alt="The bar collapsed to a pill: 1 needs you, 1 error, 1 done, 2 working, cache 2m" width="367">
 
-<img src="docs/screenshots/bar-list.png" alt="The bar expanded: one row per session with state, activity, context, cache countdown, runtime and workspace" width="460">
+<img src="docs/screenshots/bar-list.png" alt="The bar expanded: one row per session with state, activity, cost, context, cache countdown, runtime and workspace, and the total cost in the header" width="460">
 
 The app window, with every session of the day and the selected one's details:
 
