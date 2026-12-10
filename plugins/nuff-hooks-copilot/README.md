@@ -28,6 +28,17 @@ A `preToolUse` hook on `view`, `create`, `edit`, `apply_patch`, `grep`, `rg`, `g
 
 Allowed calls get no decision, so your normal permission prompts still apply.
 
+## Where the paths come from
+
+The zones are worked out afresh on every tool call:
+
+| Path | Source |
+| ---- | ------ |
+| Workspace | `COPILOT_PROJECT_DIR`, set by Copilot; else the `cwd` in the hook's input |
+| Read Roots | `readRoots` in `~/.nuff-hooks.json` |
+| Agent Dirs, `~/.slop-trash` | your home folder: `USERPROFILE` on Windows, `HOME` elsewhere |
+| Temp | `TEMP`, `TMP`, `TMPDIR` and Python's temp dir, plus `/tmp` on Linux and macOS |
+
 ## Read Roots
 
 To let the agent read elsewhere (say your projects live in `C:\DEV`, or `/opt/src` on Linux), list extra directories in `~/.nuff-hooks.json` (`%USERPROFILE%\.nuff-hooks.json` on Windows):

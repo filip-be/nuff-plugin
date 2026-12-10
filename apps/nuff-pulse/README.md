@@ -63,6 +63,18 @@ cargo run --release -- --watch
 
 The widget works without the hook plugins, with less precise state: Done is then inferred from the log and its alert waits 3 s for further activity.
 
+Where the figures come from:
+
+| Figure | Claude Code | GitHub Copilot |
+| ------ | ----------- | -------------- |
+| Context size | the last main-thread response's `usage` in the transcript: `input_tokens` + `cache_read_input_tokens` + `cache_creation_input_tokens` | the last main-thread `session.usage_record`'s `usage.inputTokens` in `events.jsonl` |
+| Context window | the settings' entry for the longest matching model-name prefix; else 1M when the model name has `[1m]`; else unknown | the settings' entry; else `usage.maxPromptTokens` from the same record |
+| Cost | the Cost File while the session runs; else the transcript's `cost-state` record (`totalCostUSD`), saved when Claude Code exits | `session.usage_record` `copilotUsage.totalNanoAiu`, subagents included, reconciled with `session.usage_checkpoint` and `session.shutdown` |
+| Cache countdown | the last response's time plus the TTL of the last cache write: 1 h or 5 min, by its `cache_creation` breakdown (`ephemeral_1h_input_tokens`, `ephemeral_5m_input_tokens`); `unknown` until a response states one | `cacheExpiresAt` of the last `session.usage_record` or the newer `session.usage_checkpoint`; else the last request's time plus the checkpoint's `cacheTtlSeconds`; else `unknown` |
+| Workspace | the transcript's `cwd`, else the hook file's, else the status file's | `events.jsonl`'s `cwd`, else `workspace.yaml`'s, else the hook file's |
+
+Context turns amber at 60 % of the window or 250k tokens, red at 80 % or 350k; with the window unknown, only the token counts apply. The cache turns amber with 15 min left, red when cold. An unknown cache shows as `unknown` in the app window and `?` on the bar.
+
 A Claude session that ends its turn while subagents or shell commands it sent to the background still run stays Working (“Waiting for subagents”, “Waiting for 2 background commands”), whatever the status file and hooks say: the transcript tells it when each one reports back or is stopped. A background command that never finishes, such as a dev server, keeps the session Working until it is stopped, or until 2 hours pass without activity.
 
 It only reads session files, except for deleting hook files of sessions that ended more than 24 hours ago (or that were untouched for 7 days).

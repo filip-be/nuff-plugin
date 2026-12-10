@@ -230,18 +230,22 @@ impl CopilotLog {
         !self.open_permissions.is_empty() || !self.open_asks.is_empty()
     }
 
-    /// Cache lifetime of the current model, seconds.
+    /// Cache lifetime of the current model, seconds, as Copilot reported it.
     pub fn cache_ttl(&self) -> Option<f64> {
         let model = self.model.as_deref()?;
-        Some(
-            self.cache_state
-                .get(model)
-                .and_then(|e| e.ttl)
-                .unwrap_or_else(|| default_ttl(model)),
-        )
+        self.cache_state.get(model).and_then(|e| e.ttl)
     }
 
-    /// Cache expiry of the current model, Unix seconds.
+    /// The current model made a request, but Copilot reported neither its
+    /// cache expiry nor its TTL: the cache state cannot be read.
+    pub fn cache_unknown(&self) -> bool {
+        self.last_request_t.is_some()
+            && self.last_request_model.as_deref() == self.model.as_deref()
+            && self.cache_expires().is_none()
+    }
+
+    /// Cache expiry of the current model, Unix seconds; `None` when there is
+    /// no cache or Copilot did not report it (see `cache_unknown`).
     pub fn cache_expires(&self) -> Option<f64> {
         let model = self.model.as_deref();
         let entry = model.and_then(|m| self.cache_state.get(m));
@@ -262,9 +266,7 @@ impl CopilotLog {
             return Some(exp);
         }
         let t = self.last_request_t?;
-        let ttl = entry
-            .and_then(|e| e.ttl)
-            .unwrap_or_else(|| default_ttl(model.unwrap_or("")));
+        let ttl = entry.and_then(|e| e.ttl)?;
         Some(t + ttl)
     }
 
@@ -564,16 +566,6 @@ impl CopilotLog {
 
 /// Copilot cache TTL by model family when no checkpoint names it:
 /// Claude 300 s, GPT 1800 s (observed), otherwise 300 s.
-pub fn default_ttl(model: &str) -> f64 {
-    if model.starts_with("gpt")
-        || model.starts_with("o") && model[1..].starts_with(|c: char| c.is_ascii_digit())
-    {
-        1800.0
-    } else {
-        300.0
-    }
-}
-
 /// `workspace.yaml`: flat `key: value` lines.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Workspace {
@@ -931,8 +923,28 @@ mod tests {
         let req = util::parse_iso("2025-11-24T16:00:30Z").unwrap();
         assert_eq!(log.cache_expires(), Some(req + 300.0));
         assert_eq!(log.context_tokens, Some(5));
-        assert_eq!(default_ttl("gpt-6.1"), 1800.0);
-        assert_eq!(default_ttl("claude-sonnet"), 300.0);
+        assert!(!log.cache_unknown());
+    }
+
+    #[test]
+    fn cache_without_expiry_or_ttl_is_unknown() {
+        let mut log = CopilotLog::new();
+        assert!(!log.cache_unknown());
+        log.apply(&ev(
+            "session.usage_record",
+            "30",
+            r#"{"usage":{"model":"gpt-6.1","inputTokens":5}}"#,
+        ));
+        assert_eq!(log.cache_expires(), None);
+        assert_eq!(log.cache_ttl(), None);
+        assert!(log.cache_unknown());
+        // After a model switch the new model has no cache: known, not unknown.
+        log.apply(&ev(
+            "session.model_change",
+            "40",
+            r#"{"newModel":"claude-b"}"#,
+        ));
+        assert!(!log.cache_unknown());
     }
 
     #[test]

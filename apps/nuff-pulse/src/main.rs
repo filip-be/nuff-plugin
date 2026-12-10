@@ -59,7 +59,11 @@ fn print_rows(rows: &[Row], now: f64) {
             ),
             _ => "-".into(),
         };
-        let cache = r.cache_expires.map_or("-".into(), |e| fmt_left(e - now));
+        let cache = match r.cache_expires {
+            Some(e) => fmt_left(e - now),
+            None if r.cache_unknown => "unknown".into(),
+            None => "-".into(),
+        };
         let state = format!("{}{}", r.state.label(), if r.alert { " *" } else { "" });
         let wsl = match &r.key.origin {
             nuff_pulse::model::Origin::Wsl(d) => format!(" [WSL {d}]"),

@@ -30,6 +30,18 @@ A `PreToolUse` hook on `Read`, `Write`, `Edit`, `NotebookEdit`, `Glob`, `Grep`, 
 
 Allowed calls get no decision, so your normal permission prompts still apply.
 
+## Where the paths come from
+
+The zones are worked out afresh on every tool call:
+
+| Path | Source |
+| ---- | ------ |
+| Workspace | `CLAUDE_PROJECT_DIR`, set by Claude Code; else the `cwd` in the hook's input |
+| Read Roots | `readRoots` in `~/.nuff-hooks.json` |
+| Agent Dirs, `~/.slop-trash` | your home folder: `USERPROFILE` on Windows, `HOME` elsewhere |
+| Temp | `TEMP`, `TMP`, `TMPDIR` and Python's temp dir, plus `/tmp` on Linux and macOS |
+| Cloud Dirs | `CLAUDE_ADDITIONAL_DIRECTORIES`, set by Claude Code |
+
 ## Cloud Sessions
 
 A Cloud Session already runs in a sandbox that is thrown away afterwards, so the hooks guard it lightly:

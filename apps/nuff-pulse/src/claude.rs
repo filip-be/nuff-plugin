@@ -34,8 +34,9 @@ pub struct ClaudeLog {
     pub context_tokens: Option<u64>,
     /// Time of the last main-thread request (its assistant record).
     pub last_request_t: Option<f64>,
-    /// Cache TTL of the last request that wrote cache.
-    pub cache_ttl: f64,
+    /// Cache TTL of the last request that wrote cache, as its
+    /// `usage.cache_creation` breakdown states it; `None` until one does.
+    pub cache_ttl: Option<f64>,
     /// Last tool call, `Name: argument`.
     pub activity: Option<String>,
     pub cost_usd: Option<f64>,
@@ -51,10 +52,7 @@ pub struct ClaudeLog {
 
 impl ClaudeLog {
     pub fn new() -> Self {
-        ClaudeLog {
-            cache_ttl: CACHE_TTL_5M,
-            ..Default::default()
-        }
+        ClaudeLog::default()
     }
 
     pub fn apply_line(&mut self, line: &str) {
@@ -121,9 +119,16 @@ impl ClaudeLog {
         self.custom_title.as_deref().or(self.ai_title.as_deref())
     }
 
-    /// Cache expiry, Unix seconds.
+    /// Cache expiry, Unix seconds; `None` when no request was made or its
+    /// cache TTL is unknown (see `cache_unknown`).
     pub fn cache_expires(&self) -> Option<f64> {
-        self.last_request_t.map(|t| t + self.cache_ttl)
+        Some(self.last_request_t? + self.cache_ttl?)
+    }
+
+    /// A request was made, but no response stated which cache it wrote
+    /// (5 min or 1 h): the cache state cannot be read.
+    pub fn cache_unknown(&self) -> bool {
+        self.last_request_t.is_some() && self.cache_ttl.is_none()
     }
 
     pub fn apply(&mut self, v: &Value) {
@@ -254,15 +259,19 @@ impl ClaudeLog {
                 }
             }
             if created > 0 {
-                let one_hour = usage
-                    .get("cache_creation")
-                    .and_then(|c| util::u(c, "ephemeral_1h_input_tokens"))
-                    .unwrap_or(0);
-                self.cache_ttl = if one_hour > 0 {
-                    CACHE_TTL_1H
-                } else {
-                    CACHE_TTL_5M
+                let written = |field| {
+                    usage
+                        .get("cache_creation")
+                        .and_then(|c| util::u(c, field))
+                        .unwrap_or(0)
+                        > 0
                 };
+                // Without the breakdown the TTL stays as the last one stated.
+                if written("ephemeral_1h_input_tokens") {
+                    self.cache_ttl = Some(CACHE_TTL_1H);
+                } else if written("ephemeral_5m_input_tokens") {
+                    self.cache_ttl = Some(CACHE_TTL_5M);
+                }
             }
         }
         if let Some(Value::Array(blocks)) = msg.get("content") {
@@ -474,7 +483,7 @@ mod tests {
         assert_eq!(log.model.as_deref(), Some("claude-opus-5-5"));
         assert_eq!(log.effort.as_deref(), Some("medium"));
         assert!(log.context_tokens.unwrap() > 70_000);
-        assert_eq!(log.cache_ttl, CACHE_TTL_1H);
+        assert_eq!(log.cache_ttl, Some(CACHE_TTL_1H));
         assert!(log.last_request_t.is_some());
         assert!(log.sig.is_some());
         assert_eq!(label(log.entrypoint.as_deref()), "Claude app");
@@ -502,7 +511,7 @@ mod tests {
         assert_eq!(log.first_prompt.as_deref(), Some("Fix the build"));
         log.apply(&rec(r#"{"type":"assistant","timestamp":"2025-11-24T16:00:01Z","message":{"model":"claude-x","stop_reason":"tool_use","usage":{"input_tokens":10,"cache_read_input_tokens":100,"cache_creation_input_tokens":5,"cache_creation":{"ephemeral_5m_input_tokens":5}},"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cargo build"}},{"type":"tool_use","id":"t2","name":"Agent","input":{"description":"Explore code"}}]}}"#));
         assert_eq!(log.context_tokens, Some(115));
-        assert_eq!(log.cache_ttl, CACHE_TTL_5M);
+        assert_eq!(log.cache_ttl, Some(CACHE_TTL_5M));
         assert_eq!(log.subagents(), 1);
         assert_eq!(log.activity.as_deref(), Some("Agent: Explore code"));
         log.apply(&rec(r#"{"type":"user","timestamp":"2025-11-24T16:00:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"ok"}]}}"#));
