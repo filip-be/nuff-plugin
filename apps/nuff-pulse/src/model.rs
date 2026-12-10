@@ -556,7 +556,8 @@ impl Model {
                     r.last_prompt = l.last_prompt.clone();
                     r.permission_mode = l.permission_mode.clone();
                     r.cache_expires = l.cache_expires();
-                    r.cache_ttl = l.last_request_t.map(|_| l.cache_ttl);
+                    r.cache_ttl = l.last_request_t.and(l.cache_ttl);
+                    r.cache_unknown = l.cache_unknown();
                 }
                 // The Cost File (while the session runs) and `cost-state` (at
                 // each exit) count the same total, which never goes down within
