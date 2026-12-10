@@ -45,6 +45,8 @@ pub struct Settings {
     pub hotkey: String,
     pub bar_visible: bool,
     pub bar_mode: BarMode,
+    /// Show each session's cost, and their total, on the bar's list.
+    pub bar_cost: bool,
     /// Size of text and windows (1 = 100 %); Ctrl+mouse wheel changes it.
     pub zoom: f32,
     /// Monitor layout key → bar position (physical pixels, top-left).
@@ -63,6 +65,7 @@ impl Default for Settings {
             hotkey: DEFAULT_HOTKEY.into(),
             bar_visible: true,
             bar_mode: BarMode::List,
+            bar_cost: true,
             zoom: 1.0,
             bar_positions: BTreeMap::new(),
             extra_roots: Vec::new(),
@@ -283,6 +286,8 @@ mod tests {
         );
         assert_eq!(Settings::parse("hotkey = [").hotkey, DEFAULT_HOTKEY);
         assert_eq!(p.zoom, 1.0);
+        assert!(p.bar_cost);
+        assert!(!Settings::parse("bar_cost = false\n").bar_cost);
     }
 
     #[test]

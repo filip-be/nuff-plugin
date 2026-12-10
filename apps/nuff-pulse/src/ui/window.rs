@@ -363,6 +363,8 @@ fn settings_tab(ui: &mut Ui, shared: &Shared, w: &mut WinState) {
                 };
                 ui.label(note);
             });
+            ui.checkbox(&mut w.edit.bar_cost, "Show session cost in the list")
+                .on_hover_text("Each session's cost next to its context, and the total in the header");
             let mut autostart = nuff_pulse::desktop::autostart_enabled();
             if ui.checkbox(&mut autostart, "Start with Windows").changed() {
                 nuff_pulse::desktop::set_autostart(autostart);

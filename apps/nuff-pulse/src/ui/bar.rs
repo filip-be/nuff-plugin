@@ -20,6 +20,8 @@ const MAX_ROWS: usize = 8;
 const PILL_H: f32 = 40.0;
 /// Width of the figures column (context, cache, where).
 const FIGURES_W: f32 = 160.0;
+/// Width of the figures column when it shows the cost too.
+const FIGURES_COST_W: f32 = 210.0;
 
 pub struct BarOut {
     /// Size the bar window should have.
@@ -45,7 +47,15 @@ fn drag_window(ui: &Ui, resp: &egui::Response) {
     }
 }
 
-pub fn show(ui: &mut Ui, shared: &Shared, rows: &[Row], now: f64, mode: BarMode) -> BarOut {
+/// `cost`: show each session's cost, and their total, in the list.
+pub fn show(
+    ui: &mut Ui,
+    shared: &Shared,
+    rows: &[Row],
+    now: f64,
+    mode: BarMode,
+    cost: bool,
+) -> BarOut {
     // Text on the bar is never selectable: a selectable label takes the
     // press, so dragging or clicking on text would do nothing.
     ui.style_mut().interaction.selectable_labels = false;
@@ -67,7 +77,7 @@ pub fn show(ui: &mut Ui, shared: &Shared, rows: &[Row], now: f64, mode: BarMode)
         }
         BarMode::List => {
             bg.clone().on_hover_cursor(CursorIcon::Grab);
-            let h = list(ui, shared, &active, now, t, &mut out);
+            let h = list(ui, shared, &active, now, t, cost, &mut out);
             out.size = Vec2::new(super::BAR_WIDTH, (h + 2.0 * PAD + 2.0).ceil());
         }
     });
@@ -157,7 +167,15 @@ fn grip(ui: &mut Ui) {
 
 /// Draws the list; returns the height its content needs (the window may
 /// still be smaller than that this frame).
-fn list(ui: &mut Ui, shared: &Shared, active: &[&Row], now: f64, t: f64, out: &mut BarOut) -> f32 {
+fn list(
+    ui: &mut Ui,
+    shared: &Shared,
+    active: &[&Row],
+    now: f64,
+    t: f64,
+    cost: bool,
+    out: &mut BarOut,
+) -> f32 {
     let width = super::BAR_WIDTH - 2.0 * PAD - 2.0;
     ui.set_width(width);
     // Header: grip, counts, open-app and collapse buttons.
@@ -178,6 +196,11 @@ fn list(ui: &mut Ui, shared: &Shared, active: &[&Row], now: f64, t: f64, out: &m
                 ))
                 .weak(),
             );
+        }
+        if let Some(total) = fmt::active_cost(active).filter(|_| cost) {
+            ui.label(RichText::new("·").weak());
+            ui.label(total)
+                .on_hover_text("Total cost of the sessions on the bar");
         }
         if s.alerts > 0 {
             ui.label(
@@ -218,7 +241,7 @@ fn list(ui: &mut Ui, shared: &Shared, active: &[&Row], now: f64, t: f64, out: &m
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             for (i, r) in active.iter().enumerate() {
-                row(ui, shared, r, now, t, i > 0);
+                row(ui, shared, r, now, t, cost, i > 0);
             }
         });
     header_h + rows_h
@@ -231,7 +254,7 @@ fn line(ui: &mut Ui, rect: Rect, layout: Layout, add: impl FnOnce(&mut Ui)) {
     add(&mut child);
 }
 
-fn row(ui: &mut Ui, shared: &Shared, r: &Row, now: f64, t: f64, separator: bool) {
+fn row(ui: &mut Ui, shared: &Shared, r: &Row, now: f64, t: f64, cost: bool, separator: bool) {
     let width = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, ROW_H), Sense::click_and_drag());
     drag_window(ui, &resp);
@@ -297,7 +320,8 @@ fn row(ui: &mut Ui, shared: &Shared, r: &Row, now: f64, t: f64, separator: bool)
     let ring_c = Pos2::new(inner.left() + 8.0, inner.center().y);
     look::ring(ui, ring_c, 6.5, r.state, r.alert, t);
     let half = inner.height() / 2.0;
-    let fig_left = inner.right() - FIGURES_W;
+    let fig_w = if cost { FIGURES_COST_W } else { FIGURES_W };
+    let fig_left = inner.right() - fig_w;
     let mid = Rect::from_min_max(
         Pos2::new(inner.left() + 26.0, inner.top()),
         Pos2::new(fig_left - 8.0, inner.bottom()),
@@ -361,6 +385,14 @@ fn row(ui: &mut Ui, shared: &Shared, r: &Row, now: f64, t: f64, separator: bool)
             ui.label(
                 RichText::new(ctx_text)
                     .color(look::level_color(ui, r.context_level))
+                    .monospace(),
+            );
+        }
+        let cost_text = if cost { fmt::cost(r) } else { String::new() };
+        if !cost_text.is_empty() {
+            ui.label(
+                RichText::new(cost_text)
+                    .color(ui.visuals().text_color())
                     .monospace(),
             );
         }
