@@ -534,7 +534,14 @@ impl eframe::App for App {
 
         let rows = self.shared.rows();
         let now = util::now();
-        let out = bar::show(ui, &self.shared, &rows, now, self.settings.bar_mode);
+        let out = bar::show(
+            ui,
+            &self.shared,
+            &rows,
+            now,
+            self.settings.bar_mode,
+            self.settings.bar_cost,
+        );
         if out.toggle_mode {
             self.settings.bar_mode = match self.settings.bar_mode {
                 BarMode::Pill => BarMode::List,
