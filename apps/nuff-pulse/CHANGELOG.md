@@ -1,12 +1,9 @@
 # Changelog
 
-## Unreleased
-
-- The cache countdown no longer guesses a lifetime. Copilot: no fallback from the model name (30 min for GPT, 5 min for others) when Copilot reports neither an expiry nor a TTL. Claude: no 5 min default before a response's `cache_creation` breakdown says whether it wrote the 5-minute or the 1-hour cache. In both cases the bar, the app window and `--dump` show the cache as `unknown`.
-
 ## 1.2.0
 
 - The bar's list shows each session's cost next to its context and cache countdown (dollars, as in the app window), and the total of the listed sessions in the header. **Show session cost in the list** in Settings turns it off (`bar_cost` in the settings file).
+- The cache countdown no longer guesses a lifetime. Copilot: no fallback from the model name (30 min for GPT, 5 min for others) when Copilot reports neither an expiry nor a TTL. Claude: no 5 min default before a response's `cache_creation` breakdown says whether it wrote the 5-minute or the 1-hour cache. In both cases the bar, the app window and `--dump` show the cache as `unknown`.
 
 ## 1.1.5
 
