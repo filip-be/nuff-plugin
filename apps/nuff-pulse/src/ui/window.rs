@@ -169,6 +169,7 @@ fn sessions(ui: &mut Ui, shared: &Shared, w: &mut WinState, rows: &[Row], now: f
                                     nuff_pulse::model::cache_level(left),
                                 )))
                             }
+                            None if r.cache_unknown => ui.label(RichText::new("unknown").weak()),
                             None => ui.label(""),
                         };
                         ui.label(r.model.clone().unwrap_or_default());
@@ -299,6 +300,10 @@ fn detail(ui: &mut Ui, shared: &Shared, r: &Row, now: f64) {
                     RichText::new(text)
                         .color(look::cache_color(ui, nuff_pulse::model::cache_level(left))),
                 );
+                ui.end_row();
+            } else if r.cache_unknown {
+                ui.label(RichText::new("Cache").weak());
+                ui.label(RichText::new("unknown").weak());
                 ui.end_row();
             }
             if r.subagents > 0 {

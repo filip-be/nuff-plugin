@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Copilot cache countdown no longer guesses a lifetime from the model name (30 min for GPT, 5 min for others): when Copilot reports neither an expiry nor a TTL, the bar, app window and `--dump` show the cache as `unknown`.
+
 ## 1.1.5
 
 - Fixed Copilot session context size double-counting cached tokens: `session.usage_record` `inputTokens` already includes `cacheReadTokens` and `cacheWriteTokens`, so Pulse now reads `inputTokens` directly (and updates on `session.compaction_complete`).
