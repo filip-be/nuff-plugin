@@ -40,6 +40,8 @@ windows-sys = { version = "0.101", features = [
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Dwm",
     "Win32_System_Console",
+    # CreateMutexW takes a SECURITY_ATTRIBUTES pointer, so it is gated on this.
+    "Win32_Security",
 ] }
 
 [profile.release]
