@@ -380,7 +380,7 @@ fn row(ui: &mut Ui, shared: &Shared, r: &Row, now: f64, t: f64, cost: bool, sepa
                     .monospace(),
             );
         } else if r.cache_unknown {
-            ui.label(RichText::new("unknown").weak().monospace());
+            ui.label(RichText::new("?").weak().monospace());
         }
         let ctx_text = fmt::context(r);
         if !ctx_text.is_empty() {

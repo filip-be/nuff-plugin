@@ -73,7 +73,7 @@ Where the figures come from:
 | Cache countdown | the last response's time plus the TTL of the last cache write: 1 h or 5 min, by its `cache_creation` breakdown (`ephemeral_1h_input_tokens`, `ephemeral_5m_input_tokens`); `unknown` until a response states one | `cacheExpiresAt` of the last `session.usage_record` or the newer `session.usage_checkpoint`; else the last request's time plus the checkpoint's `cacheTtlSeconds`; else `unknown` |
 | Workspace | the transcript's `cwd`, else the hook file's, else the status file's | `events.jsonl`'s `cwd`, else `workspace.yaml`'s, else the hook file's |
 
-Context turns amber at 60 % of the window or 250k tokens, red at 80 % or 350k; with the window unknown, only the token counts apply. The cache turns amber with 15 min left, red when cold.
+Context turns amber at 60 % of the window or 250k tokens, red at 80 % or 350k; with the window unknown, only the token counts apply. The cache turns amber with 15 min left, red when cold. An unknown cache shows as `unknown` in the app window and `?` on the bar.
 
 A Claude session that ends its turn while subagents or shell commands it sent to the background still run stays Working (“Waiting for subagents”, “Waiting for 2 background commands”), whatever the status file and hooks say: the transcript tells it when each one reports back or is stopped. A background command that never finishes, such as a dev server, keeps the session Working until it is stopped, or until 2 hours pass without activity.
 
