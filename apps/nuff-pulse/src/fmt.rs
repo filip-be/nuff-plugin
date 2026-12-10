@@ -162,15 +162,30 @@ pub fn resume(r: &Row) -> String {
 pub const USD_PER_AI_CREDIT: f64 = 0.01;
 
 /// Cost in dollars: Claude's list-price total, or Copilot's AI credits at
-/// $0.01 each. Empty when the session's log has no figure yet.
+/// $0.01 each. None when the session's log has no figure yet.
+pub fn cost_usd(r: &Row) -> Option<f64> {
+    r.cost
+        .usd
+        .or_else(|| r.cost.nano_aiu.map(|n| ai_credits(n) * USD_PER_AI_CREDIT))
+}
+
+/// [`cost_usd`] as `$3.42`; empty when there is no figure yet.
 pub fn cost(r: &Row) -> String {
-    if let Some(usd) = r.cost.usd {
-        format!("${usd:.2}")
-    } else if let Some(n) = r.cost.nano_aiu {
-        format!("${:.2}", ai_credits(n) * USD_PER_AI_CREDIT)
-    } else {
-        String::new()
-    }
+    cost_usd(r).map_or_else(String::new, usd)
+}
+
+/// Total cost of the active sessions, as `$3.42`; None when none has a cost.
+pub fn active_cost(rows: &[&Row]) -> Option<String> {
+    let costs: Vec<f64> = rows
+        .iter()
+        .filter(|r| r.active)
+        .filter_map(|r| cost_usd(r))
+        .collect();
+    (!costs.is_empty()).then(|| usd(costs.iter().sum()))
+}
+
+fn usd(v: f64) -> String {
+    format!("${v:.2}")
 }
 
 /// The cost with Copilot's AI credits spelled out, for the detail pane.
@@ -292,6 +307,23 @@ mod tests {
         assert_eq!(
             (cost(&r), cost_detail(&r)),
             ("$0.07".into(), "$0.07 (6.7 AI credits)".into())
+        );
+    }
+
+    #[test]
+    fn active_cost_adds_up_active_sessions() {
+        let none = row(Display::Working, false, None);
+        assert_eq!(active_cost(&[&none]), None);
+        let mut claude = row(Display::Working, false, None);
+        claude.cost.usd = Some(3.421);
+        let mut copilot = row(Display::Done, false, None);
+        copilot.cost.nano_aiu = Some(6_657_742_000);
+        let mut ended = row(Display::Ended, false, None);
+        ended.cost.usd = Some(10.0);
+        ended.active = false;
+        assert_eq!(
+            active_cost(&[&none, &claude, &copilot, &ended]),
+            Some("$3.49".into())
         );
     }
 }

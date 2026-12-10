@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.0
+
+- The bar's list shows each session's cost next to its context and cache countdown (dollars, as in the app window), and the total of the listed sessions in the header. **Show session cost in the list** in Settings turns it off (`bar_cost` in the settings file).
+
 ## 1.1.5
 
 - Fixed Copilot session context size double-counting cached tokens: `session.usage_record` `inputTokens` already includes `cacheReadTokens` and `cacheWriteTokens`, so Pulse now reads `inputTokens` directly (and updates on `session.compaction_complete`).
