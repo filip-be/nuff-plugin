@@ -350,9 +350,12 @@ impl Engine {
                 found_root = true;
                 let dir = roots::copilot_dir(root, &key.id);
                 known |= matches!(dir.join("workspace.yaml").try_exists(), Ok(true));
-                match dir.join("events.jsonl").try_exists() {
+                let path = dir.join("events.jsonl");
+                match path.try_exists() {
                     Ok(true) => exists = true,
-                    Ok(false) => {}
+                    Ok(false) => {
+                        self.files.remove(&path);
+                    }
                     Err(_) => unknown = true,
                 }
             }

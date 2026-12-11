@@ -259,6 +259,27 @@ fn copilot_hooks_without_a_previously_read_log_are_still_listed() {
 }
 
 #[test]
+fn copilot_polled_log_recreated_between_size_check_and_root_scan_is_reread() {
+    let setup = Setup::new("copilot-polled-replacement");
+    let now = parse_iso("2025-11-24T16:01:00Z").unwrap();
+    let events = setup.copilot_dir(VSCODE_ID).join("events.jsonl");
+    let message = "{\"type\":\"user.message\",\"data\":{\"content\":\"Old request\"}}\n";
+    append(&events, message);
+    let mut roots = setup.roots();
+    roots[1].poll = true;
+    let mut engine = setup.engine();
+    engine.set_roots(roots, now);
+    engine.start(now);
+    assert_eq!(engine.model.rows(now, 0.0)[0].title, "Old request");
+    std::fs::remove_file(&events).unwrap();
+    engine.poll(now + 3.0); // Size check, before the polled root's next scan.
+    assert!(engine.model.rows(now + 3.0, 0.0).is_empty());
+    append(&events, &message.replace("Old request", "New request"));
+    engine.poll(now + 6.0);
+    assert_eq!(engine.model.rows(now + 6.0, 0.0)[0].title, "New request");
+}
+
+#[test]
 fn copilot_conversation_in_skipped_middle_is_still_listed() {
     let setup = Setup::new("copilot-middle-message");
     let events = setup.copilot_dir(VSCODE_ID).join("events.jsonl");
