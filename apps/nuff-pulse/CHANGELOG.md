@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.2
 
 - Fixed phantom GitHub Copilot app sessions: the app's idle background sessions (titled `context-engine`), which carry messages but never make a model request, are no longer listed.
 
