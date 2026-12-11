@@ -207,6 +207,14 @@ fn deleted_copilot_logs_disappear_despite_hooks_and_can_be_recreated() {
         );
         engine.poll(now + 12.0);
         assert!(engine.model.rows(now + 12.0, 0.0).is_empty());
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(setup.copilot_dir(VSCODE_ID).join("workspace.yaml"))
+            .unwrap()
+            .set_modified(
+                SystemTime::UNIX_EPOCH + Duration::from_secs((now - 3.0 * 86400.0) as u64),
+            )
+            .unwrap();
         let mut restarted = setup.engine();
         restarted.start(now + 12.0);
         assert!(
@@ -241,6 +249,71 @@ fn copilot_hooks_without_a_previously_read_log_are_still_listed() {
     let mut engine = setup.engine();
     engine.start(now);
     assert_eq!(engine.model.rows(now, 0.0).len(), 1);
+}
+
+#[test]
+fn copilot_conversation_in_skipped_middle_is_still_listed() {
+    let setup = Setup::new("copilot-middle-message");
+    let events = setup.copilot_dir(VSCODE_ID).join("events.jsonl");
+    let now = parse_iso("2025-11-24T16:01:00Z").unwrap();
+    append(&events, "{\"type\":\"session.start\",\"data\":{}}\n");
+    append(
+        &events,
+        &(serde_json::json!({
+            "type": "user.message",
+            "data": {"content": "A long real request ".repeat(5000)}
+        })
+        .to_string()
+            + "\n"),
+    );
+    append(
+        &events,
+        "{\"type\":\"assistant.message\",\"data\":{\"content\":\"A real reply\"}}\n",
+    );
+    append(
+        &events,
+        &format!("{{\"toolResult\":\"{}\"}}\n", "x".repeat(400 * 1024)),
+    );
+    append(
+        &events,
+        "{\"type\":\"session.shutdown\",\"timestamp\":\"2025-11-24T16:00:50Z\",\"data\":{}}\n",
+    );
+    let mut engine = setup.engine();
+    engine.start(now);
+    let rows = engine.model.rows(now, 0.0);
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].title.starts_with("A long real request "));
+}
+
+#[test]
+fn copilot_valid_log_in_another_root_overrides_leftover_metadata() {
+    let setup = Setup::new("copilot-multiple-roots");
+    let now = parse_iso("2025-11-24T16:01:00Z").unwrap();
+    let events = copy_copilot_fixture(&setup, "vscode", VSCODE_ID, None);
+    let other = setup.dir.join("other-copilot");
+    append(
+        &other
+            .join("session-state")
+            .join(VSCODE_ID)
+            .join("workspace.yaml"),
+        &format!("id: {VSCODE_ID}\n"),
+    );
+    let mut roots = setup.roots();
+    roots.push(Root {
+        kind: RootKind::Copilot,
+        path: other,
+        origin: Origin::Windows,
+        poll: false,
+    });
+    let mut engine = setup.engine();
+    engine.set_roots(roots, now);
+    engine.start(now);
+    assert_eq!(engine.model.rows(now, 0.0).len(), 1);
+    engine.poll(now + 65.0);
+    assert_eq!(engine.model.rows(now + 65.0, 0.0).len(), 1);
+    std::fs::remove_file(events).unwrap();
+    engine.poll(now + 68.0);
+    assert!(engine.model.rows(now + 68.0, 0.0).is_empty());
 }
 
 #[test]

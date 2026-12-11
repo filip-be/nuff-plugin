@@ -3,7 +3,7 @@
 //! housekeeping every hour.
 
 use crate::claude::{ClaudeLog, ClaudeStatus};
-use crate::copilot::{COST_RECORDS, CopilotLog, LockProcess, Workspace};
+use crate::copilot::{CopilotLog, HISTORY_RECORDS, LockProcess, Workspace};
 use crate::model::{ACTIVE_WINDOW, Liveness, Model, Origin, Runtime, SessionKey, State};
 use crate::procs::{Hold, Probe, SystemProbe};
 use crate::pulse::{self, HookState};
@@ -328,6 +328,42 @@ impl Engine {
                 self.process(i, &path, fref, now);
             }
         }
+        self.reconcile_copilot_logs();
+    }
+
+    /// Hook files can outlive old workspace metadata and logs; all configured
+    /// copies must be gone before hiding the shared session.
+    fn reconcile_copilot_logs(&mut self) {
+        for (key, s) in &mut self.model.sessions {
+            if key.runtime != Runtime::Copilot {
+                continue;
+            }
+            let mut known = s.copilot.is_some() || s.workspace.is_some();
+            let mut exists = false;
+            let mut unknown = false;
+            let mut found_root = false;
+            for root in self
+                .roots
+                .iter()
+                .filter(|r| r.kind == RootKind::Copilot && r.origin == key.origin)
+            {
+                found_root = true;
+                let dir = roots::copilot_dir(root, &key.id);
+                known |= matches!(dir.join("workspace.yaml").try_exists(), Ok(true));
+                match dir.join("events.jsonl").try_exists() {
+                    Ok(true) => exists = true,
+                    Ok(false) => {}
+                    Err(_) => unknown = true,
+                }
+            }
+            if found_root && (exists || (known && !unknown)) {
+                let missing = !exists;
+                if s.copilot_log_missing != missing {
+                    s.copilot_log_missing = missing;
+                    self.generation += 1;
+                }
+            }
+        }
     }
 
     fn hint(&mut self, path: &Path, now: f64) {
@@ -361,6 +397,7 @@ impl Engine {
         for (p, i, fref) in due {
             self.process(i, &p, fref, now);
         }
+        self.reconcile_copilot_logs();
     }
 
     fn key(&self, root: usize, runtime: Runtime, id: &str) -> SessionKey {
@@ -396,12 +433,6 @@ impl Engine {
                 let first = !self.files.contains_key(path);
                 let key = self.key(root, Runtime::Copilot, id);
                 if matches!(path.try_exists(), Ok(false)) {
-                    if let Some(s) = self.model.sessions.get_mut(&key)
-                        && !s.copilot_log_missing
-                    {
-                        s.copilot_log_missing = true;
-                        self.generation += 1;
-                    }
                     // A recreated file must be read from the start, even if it
                     // is at least as large as the deleted file.
                     self.files.remove(path);
@@ -415,7 +446,7 @@ impl Engine {
                     s.copilot_log_missing = false;
                     let log = s.copilot.get_or_insert_with(CopilotLog::new);
                     chunk.head.iter().for_each(|l| log.apply_line(l));
-                    chunk.middle.iter().for_each(|l| log.apply_cost_line(l));
+                    chunk.middle.iter().for_each(|l| log.apply_line(l));
                     if chunk.skipped {
                         log.forget_open();
                     }
@@ -480,13 +511,6 @@ impl Engine {
                     Some(text) => {
                         let s = self.model.session(key);
                         s.workspace = Some(Workspace::parse(&text));
-                        // Hosts can leave workspace metadata behind after deleting
-                        // a temporary session's log, including before Pulse starts.
-                        if let Some(dir) = path.parent()
-                            && matches!(dir.join("events.jsonl").try_exists(), Ok(false))
-                        {
-                            s.copilot_log_missing = true;
-                        }
                         true
                     }
                     None => false,
@@ -542,7 +566,7 @@ impl Engine {
                 fref: fref.clone(),
                 tailer: Some(
                     Tailer::with_anchors(path, anchors(fref)).with_history(match fref {
-                        FileRef::CopilotEvents(_) => COST_RECORDS,
+                        FileRef::CopilotEvents(_) => HISTORY_RECORDS,
                         _ => &[],
                     }),
                 ),

@@ -14,10 +14,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 /// Re-check delay before a provisional (disk-only) Done raises its alert.
 pub const PROVISIONAL_DONE_DELAY: f64 = 3.0;
 
-pub(crate) const COST_RECORDS: &[&str] = &[
+pub(crate) const HISTORY_RECORDS: &[&str] = &[
     "\"session.usage_record\"",
     "\"session.usage_checkpoint\"",
     "\"session.shutdown\"",
+    "\"user.message\"",
+    "\"assistant.message\"",
 ];
 
 #[derive(Debug, Clone, Default)]
@@ -175,17 +177,6 @@ impl CopilotLog {
     pub fn apply_line(&mut self, line: &str) {
         if let Ok(v) = serde_json::from_str::<Value>(line) {
             self.apply(&v);
-        }
-    }
-
-    pub(crate) fn apply_cost_line(&mut self, line: &str) {
-        if let Ok(v) = serde_json::from_str::<Value>(line) {
-            let data = &v["data"];
-            self.apply_cost(
-                util::s(&v, "type").unwrap_or(""),
-                data,
-                is_subagent(&v, data),
-            );
         }
     }
 
