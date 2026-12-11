@@ -128,6 +128,8 @@ pub struct CopilotLog {
     pub version: Option<String>,
     pub first_prompt: Option<String>,
     pub last_prompt: Option<String>,
+    /// A main-thread message, rather than just runtime startup records.
+    pub has_conversation: bool,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub permission_mode: Option<String>,
@@ -381,6 +383,7 @@ impl CopilotLog {
                 let content = util::s(data, "content").unwrap_or("").trim();
                 let from_user = matches!(util::s(data, "source"), None | Some("user"));
                 if from_user && !content.is_empty() {
+                    self.has_conversation = true;
                     if self.first_prompt.is_none() {
                         self.first_prompt = Some(short(content, 60));
                     }
@@ -401,6 +404,7 @@ impl CopilotLog {
                 }
             }
             "assistant.message" => {
+                self.has_conversation = true;
                 if let Some(m) = util::s(data, "model") {
                     self.model = Some(m.to_string());
                 }

@@ -317,6 +317,16 @@ impl Engine {
                     self.process(i, &path, fref, now);
                 }
             }
+            let missing: Vec<(PathBuf, FileRef)> = self
+                .files
+                .iter()
+                .filter(|(_, t)| t.root == i && matches!(t.fref, FileRef::CopilotEvents(_)))
+                .filter(|(p, _)| matches!(p.try_exists(), Ok(false)))
+                .map(|(p, t)| (p.clone(), t.fref.clone()))
+                .collect();
+            for (path, fref) in missing {
+                self.process(i, &path, fref, now);
+            }
         }
     }
 
@@ -385,11 +395,24 @@ impl Engine {
             FileRef::CopilotEvents(id) => {
                 let first = !self.files.contains_key(path);
                 let key = self.key(root, Runtime::Copilot, id);
+                if matches!(path.try_exists(), Ok(false)) {
+                    if let Some(s) = self.model.sessions.get_mut(&key)
+                        && !s.copilot_log_missing
+                    {
+                        s.copilot_log_missing = true;
+                        self.generation += 1;
+                    }
+                    // A recreated file must be read from the start, even if it
+                    // is at least as large as the deleted file.
+                    self.files.remove(path);
+                    return;
+                }
                 let changed = self.tail(root, path, &fref).is_some_and(|(chunk, mtime)| {
                     let s = self.model.session(key);
-                    if chunk.reset {
+                    if chunk.reset || s.copilot_log_missing {
                         s.copilot = None;
                     }
+                    s.copilot_log_missing = false;
                     let log = s.copilot.get_or_insert_with(CopilotLog::new);
                     chunk.head.iter().for_each(|l| log.apply_line(l));
                     chunk.middle.iter().for_each(|l| log.apply_cost_line(l));
@@ -455,7 +478,15 @@ impl Engine {
                 let key = self.key(root, Runtime::Copilot, id);
                 match self.read_whole(root, path, &fref) {
                     Some(text) => {
-                        self.model.session(key).workspace = Some(Workspace::parse(&text));
+                        let s = self.model.session(key);
+                        s.workspace = Some(Workspace::parse(&text));
+                        // Hosts can leave workspace metadata behind after deleting
+                        // a temporary session's log, including before Pulse starts.
+                        if let Some(dir) = path.parent()
+                            && matches!(dir.join("events.jsonl").try_exists(), Ok(false))
+                        {
+                            s.copilot_log_missing = true;
+                        }
                         true
                     }
                     None => false,

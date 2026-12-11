@@ -63,6 +63,8 @@ cargo run --release -- --watch
 
 The widget works without the hook plugins, with less precise state: Done is then inferred from the log and its alert waits 3 s for further activity.
 
+Copilot startup-only logs are not listed until a main-thread message arrives. When a host deletes a previously read event log (for example, after a temporary title-generation request), its cached row disappears from both windows; hook files cannot keep that deleted session on the list. A recreated event log is read again.
+
 Where the figures come from:
 
 | Figure | Claude Code | GitHub Copilot |
