@@ -3,7 +3,7 @@
 //! housekeeping every hour.
 
 use crate::claude::{ClaudeLog, ClaudeStatus};
-use crate::copilot::{COST_RECORDS, CopilotLog, LockProcess, Workspace};
+use crate::copilot::{CopilotLog, HISTORY_RECORDS, LockProcess, Workspace};
 use crate::model::{ACTIVE_WINDOW, Liveness, Model, Origin, Runtime, SessionKey, State};
 use crate::procs::{Hold, Probe, SystemProbe};
 use crate::pulse::{self, HookState};
@@ -317,6 +317,57 @@ impl Engine {
                     self.process(i, &path, fref, now);
                 }
             }
+            let missing: Vec<(PathBuf, FileRef)> = self
+                .files
+                .iter()
+                .filter(|(_, t)| t.root == i && matches!(t.fref, FileRef::CopilotEvents(_)))
+                .filter(|(p, _)| matches!(p.try_exists(), Ok(false)))
+                .map(|(p, t)| (p.clone(), t.fref.clone()))
+                .collect();
+            for (path, fref) in missing {
+                self.process(i, &path, fref, now);
+            }
+        }
+        self.reconcile_copilot_logs();
+    }
+
+    /// Hook files can outlive old workspace metadata and logs; all configured
+    /// copies must be gone before hiding the shared session.
+    fn reconcile_copilot_logs(&mut self) {
+        for (key, s) in &mut self.model.sessions {
+            if key.runtime != Runtime::Copilot {
+                continue;
+            }
+            let mut known = s.copilot.is_some() || s.workspace.is_some();
+            let mut exists = false;
+            let mut unknown = false;
+            let mut found_root = false;
+            for root in self
+                .roots
+                .iter()
+                .filter(|r| r.kind == RootKind::Copilot && r.origin == key.origin)
+            {
+                found_root = true;
+                let dir = roots::copilot_dir(root, &key.id);
+                known |= matches!(dir.join("workspace.yaml").try_exists(), Ok(true));
+                let path = dir.join("events.jsonl");
+                match path.try_exists() {
+                    Ok(true) => exists = true,
+                    Ok(false) => {
+                        self.files.remove(&path);
+                    }
+                    Err(_) => unknown = true,
+                }
+            }
+            if found_root && (exists || (known && !unknown)) {
+                // Only parsing a replacement clears an observed deletion:
+                // an empty or partial new file must not expose cached data.
+                let missing = !exists || s.copilot_log_missing;
+                if s.copilot_log_missing != missing {
+                    s.copilot_log_missing = missing;
+                    self.generation += 1;
+                }
+            }
         }
     }
 
@@ -351,6 +402,7 @@ impl Engine {
         for (p, i, fref) in due {
             self.process(i, &p, fref, now);
         }
+        self.reconcile_copilot_logs();
     }
 
     fn key(&self, root: usize, runtime: Runtime, id: &str) -> SessionKey {
@@ -385,14 +437,21 @@ impl Engine {
             FileRef::CopilotEvents(id) => {
                 let first = !self.files.contains_key(path);
                 let key = self.key(root, Runtime::Copilot, id);
+                if matches!(path.try_exists(), Ok(false)) {
+                    // A recreated file must be read from the start, even if it
+                    // is at least as large as the deleted file.
+                    self.files.remove(path);
+                    return;
+                }
                 let changed = self.tail(root, path, &fref).is_some_and(|(chunk, mtime)| {
                     let s = self.model.session(key);
-                    if chunk.reset {
+                    if chunk.reset || s.copilot_log_missing {
                         s.copilot = None;
                     }
+                    s.copilot_log_missing = false;
                     let log = s.copilot.get_or_insert_with(CopilotLog::new);
                     chunk.head.iter().for_each(|l| log.apply_line(l));
-                    chunk.middle.iter().for_each(|l| log.apply_cost_line(l));
+                    chunk.middle.iter().for_each(|l| log.apply_line(l));
                     if chunk.skipped {
                         log.forget_open();
                     }
@@ -455,7 +514,8 @@ impl Engine {
                 let key = self.key(root, Runtime::Copilot, id);
                 match self.read_whole(root, path, &fref) {
                     Some(text) => {
-                        self.model.session(key).workspace = Some(Workspace::parse(&text));
+                        let s = self.model.session(key);
+                        s.workspace = Some(Workspace::parse(&text));
                         true
                     }
                     None => false,
@@ -511,7 +571,7 @@ impl Engine {
                 fref: fref.clone(),
                 tailer: Some(
                     Tailer::with_anchors(path, anchors(fref)).with_history(match fref {
-                        FileRef::CopilotEvents(_) => COST_RECORDS,
+                        FileRef::CopilotEvents(_) => HISTORY_RECORDS,
                         _ => &[],
                     }),
                 ),

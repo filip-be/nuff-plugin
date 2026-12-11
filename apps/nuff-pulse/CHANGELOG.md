@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1
+
+- Fixed phantom Copilot sessions: startup-only logs no longer appear as conversations, and cached rows disappear when VS Code or the Copilot app deletes their event logs, including temporary title-generation sessions.
+
 ## 1.2.0
 
 - The bar's list shows each session's cost next to its context and cache countdown (dollars, as in the app window), and the total of the listed sessions in the header. **Show session cost in the list** in Settings turns it off (`bar_cost` in the settings file).

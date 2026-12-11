@@ -122,6 +122,229 @@ fn key(runtime: Runtime, id: &str) -> SessionKey {
 }
 
 #[test]
+fn copilot_startup_is_not_a_conversation() {
+    let setup = Setup::new("copilot-startup");
+    let events = setup.copilot_dir(VSCODE_ID).join("events.jsonl");
+    let now = parse_iso("2025-11-24T16:01:00Z").unwrap();
+    append(
+        &events,
+        "{\"type\":\"session.start\",\"timestamp\":\"2025-11-24T16:00:00Z\",\"data\":{}}\n",
+    );
+    let mut engine = setup.engine();
+    engine.start(now);
+    assert!(engine.model.rows(now, 0.0).is_empty());
+
+    append(
+        &events,
+        "{\"type\":\"user.message\",\"timestamp\":\"2025-11-24T16:01:01Z\",\"data\":{\"content\":\"A real request\"}}\n",
+    );
+    engine.poll(now + 3.0);
+    let rows = engine.model.rows(now + 3.0, 0.0);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].title, "A real request");
+}
+
+#[test]
+fn deleted_copilot_logs_disappear_despite_hooks_and_can_be_recreated() {
+    for polled in [false, true] {
+        let setup = Setup::new(if polled {
+            "deleted-polled"
+        } else {
+            "deleted-local"
+        });
+        let events = setup.copilot_dir(VSCODE_ID).join("events.jsonl");
+        let now = parse_iso("2025-11-24T16:01:00Z").unwrap();
+        let message = |content: &str| {
+            serde_json::json!({
+                "type": "user.message",
+                "timestamp": "2025-11-24T16:00:50Z",
+                "data": {"content": content}
+            })
+            .to_string()
+                + "\n"
+        };
+        append(
+            &events,
+            &message("Please write a brief title for this conversation"),
+        );
+        let hooks = setup
+            .dir
+            .join("pulse")
+            .join("sessions")
+            .join(format!("copilot-{VSCODE_ID}.hooks.jsonl"));
+        append(
+            &hooks,
+            &format!(
+                "{{\"v\":1,\"t\":{now},\"runtime\":\"copilot\",\"session_id\":\"{VSCODE_ID}\",\"state\":\"done\"}}\n"
+            ),
+        );
+        let mut engine = setup.engine();
+        if polled {
+            let mut roots = setup.roots();
+            for root in &mut roots {
+                root.poll = true;
+            }
+            engine.set_roots(roots, now);
+        }
+        engine.start(now);
+        assert_eq!(engine.model.rows(now, 0.0).len(), 1);
+
+        std::fs::remove_file(&events).unwrap();
+        std::fs::write(
+            setup.copilot_dir(VSCODE_ID).join("workspace.yaml"),
+            format!("id: {VSCODE_ID}\ncwd: C:\\work\\project\n"),
+        )
+        .unwrap();
+        assert!(engine.poll(now + 6.0));
+        assert!(engine.model.rows(now + 6.0, 0.0).is_empty());
+        // Later hook writes cannot revive a log the host deleted.
+        append(
+            &hooks,
+            &format!(
+                "{{\"v\":1,\"t\":{},\"runtime\":\"copilot\",\"session_id\":\"{VSCODE_ID}\",\"state\":\"working\"}}\n",
+                now + 7.0
+            ),
+        );
+        engine.poll(now + 12.0);
+        assert!(engine.model.rows(now + 12.0, 0.0).is_empty());
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(setup.copilot_dir(VSCODE_ID).join("workspace.yaml"))
+            .unwrap()
+            .set_modified(
+                SystemTime::UNIX_EPOCH + Duration::from_secs((now - 3.0 * 86400.0) as u64),
+            )
+            .unwrap();
+        let mut restarted = setup.engine();
+        restarted.start(now + 12.0);
+        assert!(
+            restarted.model.rows(now + 12.0, 0.0).is_empty(),
+            "leftover workspace metadata and hooks must not recreate phantom rows"
+        );
+
+        // Recreate a larger log: it must not reuse the old tail offset or title.
+        std::fs::write(&events, "").unwrap();
+        engine.poll(now + 65.0);
+        assert!(engine.model.rows(now + 65.0, 0.0).is_empty());
+        let replacement = message(&"A real request ".repeat(20));
+        append(&events, &replacement[..replacement.len() - 1]);
+        engine.poll(now + 71.0);
+        assert!(engine.model.rows(now + 71.0, 0.0).is_empty());
+        append(&events, "\n");
+        engine.poll(now + 77.0);
+        let rows = engine.model.rows(now + 77.0, 0.0);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].title.starts_with("A real request "));
+    }
+}
+
+#[test]
+fn copilot_hooks_without_a_previously_read_log_are_still_listed() {
+    let setup = Setup::new("copilot-hook-only");
+    let now = parse_iso("2025-11-24T16:01:00Z").unwrap();
+    let hooks = setup
+        .dir
+        .join("pulse")
+        .join("sessions")
+        .join(format!("copilot-{VSCODE_ID}.hooks.jsonl"));
+    append(
+        &hooks,
+        &format!(
+            "{{\"v\":1,\"t\":{now},\"runtime\":\"copilot\",\"session_id\":\"{VSCODE_ID}\",\"state\":\"done\"}}\n"
+        ),
+    );
+    let mut engine = setup.engine();
+    engine.start(now);
+    assert_eq!(engine.model.rows(now, 0.0).len(), 1);
+}
+
+#[test]
+fn copilot_polled_log_recreated_between_size_check_and_root_scan_is_reread() {
+    let setup = Setup::new("copilot-polled-replacement");
+    let now = parse_iso("2025-11-24T16:01:00Z").unwrap();
+    let events = setup.copilot_dir(VSCODE_ID).join("events.jsonl");
+    let message = "{\"type\":\"user.message\",\"data\":{\"content\":\"Old request\"}}\n";
+    append(&events, message);
+    let mut roots = setup.roots();
+    roots[1].poll = true;
+    let mut engine = setup.engine();
+    engine.set_roots(roots, now);
+    engine.start(now);
+    assert_eq!(engine.model.rows(now, 0.0)[0].title, "Old request");
+    std::fs::remove_file(&events).unwrap();
+    engine.poll(now + 3.0); // Size check, before the polled root's next scan.
+    assert!(engine.model.rows(now + 3.0, 0.0).is_empty());
+    append(&events, &message.replace("Old request", "New request"));
+    engine.poll(now + 6.0);
+    assert_eq!(engine.model.rows(now + 6.0, 0.0)[0].title, "New request");
+}
+
+#[test]
+fn copilot_conversation_in_skipped_middle_is_still_listed() {
+    let setup = Setup::new("copilot-middle-message");
+    let events = setup.copilot_dir(VSCODE_ID).join("events.jsonl");
+    let now = parse_iso("2025-11-24T16:01:00Z").unwrap();
+    append(&events, "{\"type\":\"session.start\",\"data\":{}}\n");
+    append(
+        &events,
+        &(serde_json::json!({
+            "type": "user.message",
+            "data": {"content": "A long real request ".repeat(5000)}
+        })
+        .to_string()
+            + "\n"),
+    );
+    append(
+        &events,
+        "{\"type\":\"assistant.message\",\"data\":{\"content\":\"A real reply\"}}\n",
+    );
+    append(
+        &events,
+        &format!("{{\"toolResult\":\"{}\"}}\n", "x".repeat(400 * 1024)),
+    );
+    append(
+        &events,
+        "{\"type\":\"session.shutdown\",\"timestamp\":\"2025-11-24T16:00:50Z\",\"data\":{}}\n",
+    );
+    let mut engine = setup.engine();
+    engine.start(now);
+    let rows = engine.model.rows(now, 0.0);
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].title.starts_with("A long real request "));
+}
+
+#[test]
+fn copilot_valid_log_in_another_root_overrides_leftover_metadata() {
+    let setup = Setup::new("copilot-multiple-roots");
+    let now = parse_iso("2025-11-24T16:01:00Z").unwrap();
+    let events = copy_copilot_fixture(&setup, "vscode", VSCODE_ID, None);
+    let other = setup.dir.join("other-copilot");
+    append(
+        &other
+            .join("session-state")
+            .join(VSCODE_ID)
+            .join("workspace.yaml"),
+        &format!("id: {VSCODE_ID}\n"),
+    );
+    let mut roots = setup.roots();
+    roots.push(Root {
+        kind: RootKind::Copilot,
+        path: other,
+        origin: Origin::Windows,
+        poll: false,
+    });
+    let mut engine = setup.engine();
+    engine.set_roots(roots, now);
+    engine.start(now);
+    assert_eq!(engine.model.rows(now, 0.0).len(), 1);
+    engine.poll(now + 65.0);
+    assert_eq!(engine.model.rows(now + 65.0, 0.0).len(), 1);
+    std::fs::remove_file(events).unwrap();
+    engine.poll(now + 68.0);
+    assert!(engine.model.rows(now + 68.0, 0.0).is_empty());
+}
+
+#[test]
 fn copilot_session_follows_appends_and_liveness() {
     let setup = Setup::new("copilot");
     // Up to (excluding) the ask_user tool start of the VS Code fixture.
