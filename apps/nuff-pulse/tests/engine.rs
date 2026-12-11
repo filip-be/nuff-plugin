@@ -145,6 +145,43 @@ fn copilot_startup_is_not_a_conversation() {
 }
 
 #[test]
+fn copilot_background_session_without_a_request_is_not_listed() {
+    // The GitHub Copilot app keeps idle `context-engine` sessions: messages,
+    // but no main-thread model request.
+    let setup = Setup::new("copilot-background");
+    let dir = setup.copilot_dir(VSCODE_ID);
+    let events = dir.join("events.jsonl");
+    append(
+        &dir.join("workspace.yaml"),
+        &format!("id: {VSCODE_ID}\nname: context-engine\n"),
+    );
+    let now = parse_iso("2025-11-24T16:01:00Z").unwrap();
+    for line in [
+        r#"{"type":"session.start","timestamp":"2025-11-24T16:00:00Z","data":{}}"#,
+        r#"{"type":"user.message","timestamp":"2025-11-24T16:00:01Z","data":{"content":"index"}}"#,
+        r#"{"type":"assistant.turn_start","timestamp":"2025-11-24T16:00:02Z","data":{}}"#,
+        r#"{"type":"assistant.message","timestamp":"2025-11-24T16:00:03Z","data":{"content":"ok"}}"#,
+        r#"{"type":"assistant.turn_end","timestamp":"2025-11-24T16:00:04Z","data":{}}"#,
+        r#"{"type":"session.resume","timestamp":"2025-11-24T16:00:30Z","data":{}}"#,
+    ] {
+        append(&events, &format!("{line}\n"));
+    }
+    let mut engine = setup.engine();
+    engine.start(now);
+    assert!(engine.model.rows(now, 0.0).is_empty());
+
+    // A model request makes it a conversation.
+    append(
+        &events,
+        "{\"type\":\"session.usage_record\",\"timestamp\":\"2025-11-24T16:01:01Z\",\"data\":{\"usage\":{\"inputTokens\":1000}}}\n",
+    );
+    engine.poll(now + 3.0);
+    let rows = engine.model.rows(now + 3.0, 0.0);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].title, "context-engine");
+}
+
+#[test]
 fn deleted_copilot_logs_disappear_despite_hooks_and_can_be_recreated() {
     for polled in [false, true] {
         let setup = Setup::new(if polled {

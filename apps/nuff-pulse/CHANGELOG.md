@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.2
+
+- Fixed phantom GitHub Copilot app sessions: the app's idle background sessions (titled `context-engine`), which carry messages but never make a model request, are no longer listed.
+
 ## 1.2.1
 
 - Fixed phantom Copilot sessions: startup-only logs no longer appear as conversations, and cached rows disappear when VS Code or the Copilot app deletes their event logs, including temporary title-generation sessions.
