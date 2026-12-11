@@ -1,8 +1,8 @@
 # <img src="docs/icon.png" alt="" width="32" align="top"> nuff-pulse
 
-A small Windows widget that lists your active local agent sessions from Claude Code and GitHub Copilot, with their state (Working, Needs you, Done, Error), context size and prompt-cache countdown.
+A small Windows and macOS widget that lists your active local agent sessions from Claude Code and GitHub Copilot, with their state (Working, Needs you, Done, Error), context size and prompt-cache countdown.
 
-Windows 10 or 11 (x64). Claude Code and Copilot CLI sessions inside WSL are listed too.
+Windows 10 or 11 (x64), and macOS 11 or later (Apple silicon or Intel). On Windows, Claude Code and Copilot CLI sessions inside WSL are listed too.
 
 The floating bar, collapsed to a pill and expanded to the session list:
 
@@ -31,6 +31,24 @@ The exe is not code-signed, so SmartScreen may warn the first time; **More info 
 
 To update, quit the widget from the tray menu and replace `nuff-pulse.exe`. To uninstall, untick Start with Windows, quit, and delete the folder, `%APPDATA%\nuff-pulse` (settings) and `%USERPROFILE%\.nuff-pulse` (hook files).
 
+### macOS
+
+1. Download `nuff-pulse-<version>-macos-universal.zip` from the same releases, or from the `nuff-pulse-macos` artifact of a CI run (a zip that holds this zip). Unzip it and move `nuff-pulse.app` to `/Applications` (or anywhere you like).
+2. The app is signed ad hoc, not notarized, so macOS blocks the first start. Either run `xattr -dr com.apple.quarantine /Applications/nuff-pulse.app` in Terminal, or open it once, then **System Settings → Privacy & Security → Open Anyway**.
+3. Open it: the bar appears in the top-right corner and an icon in the menu bar; there is no Dock icon. Optional: **Open at Login** in the menu bar icon's menu (a LaunchAgent, `~/Library/LaunchAgents/io.github.filip-be.nuff-pulse.plist`; it takes effect at the next login).
+4. Recommended: the hook plugins, as above. They use `python3` (the Command Line Tools' one is enough: `xcode-select --install`).
+
+To uninstall, untick Open at Login, quit from the menu bar icon, and delete `nuff-pulse.app`, `~/Library/Application Support/nuff-pulse` (settings) and `~/.nuff-pulse` (hook files).
+
+What differs on macOS:
+
+- The tray icon is a menu bar icon: a click opens its menu (Show bar, Open app, Settings, Open at Login, Quit).
+- The hotkey defaults to **Ctrl+Option+P**; in Settings, `Cmd` and `Option` name the macOS keys (`Win` and `Alt` mean the same keys). Zoom is **Cmd** + mouse wheel or a trackpad pinch; **Cmd+0** resets it.
+- The bar is on every Space; a full-screen app has a Space of its own, where the bar does not appear.
+- Clicking a row brings the app that hosts the session (Terminal, iTerm2, VS Code, the Claude app, …) to the front with its most recent window: choosing one window of an app would need the Accessibility permission, which the widget does not ask for. A session under `tmux` or `screen` has no app above it and is not focused.
+- Liveness goes by pid (libproc): a Claude session by its hook's agent pid or its status file's pid, a Copilot session by the pids of its `inuse.<pid>.hold` and `.lock` files.
+- Bar positions are in points, not pixels; the copied resume command is for a POSIX shell (`cd '…' && …`).
+
 ## Using it
 
 - **Floating bar**: borderless, always on top, drag it anywhere (grab it by any part, rows included); its position is remembered per monitor layout. It hides while a full-screen app is in front. Two modes: a **pill** (counts and the most urgent cache countdown) and a **list** (one row per active session: state ring, title, state · activity, cost, context, cache countdown, runtime and workspace; the header adds up the cost of the listed sessions). Click the pill to expand it; `–` in the list collapses it. Right-click a row and choose **Hide until active** to take a stale session off the bar: it comes back by itself with its next activity (a hidden session raises no alert; hiding is not kept across restarts). **Win+Alt+P** (configurable) toggles pill ↔ list.
@@ -38,7 +56,7 @@ To update, quit the widget from the tray menu and replace `nuff-pulse.exe`. To u
 - **Click a row** to clear its alert and bring its window to the front: Windows Terminal, VS Code (the window whose title has the workspace folder), the GitHub Copilot app or the Claude app. Any other host is left alone rather than focusing a wrong window. WSL sessions are matched by window title.
 - **Tray icon**: a badge with the number of alerts, blinking while a session needs you. Left click shows or hides the bar; the menu has Show bar, Open app, Settings, Start with Windows and Quit.
 - **App window** (`app` on the bar, or the tray): today's sessions with state, title, runtime, context, cache, model and cost, and a detail pane (workspace, branch, model, context meter, cache expiry, subagents, permission mode, last prompt, recent state changes, Focus window, Copy resume command, Hide from bar / Show on bar). Hidden sessions are marked “(hidden)”. Cost is in dollars: for Claude the list-price total Claude Code keeps (notional on a subscription), live while the session runs when `nuff-pulse-cc` writes its Cost File, else as Claude Code saved it when the session last exited; for Copilot the GitHub AI credits used at $0.01 each, updated as requests are recorded, including subagents. If live Copilot accounting is incomplete, Pulse shows the last reported total, if available.
-- **Settings** (`%APPDATA%\nuff-pulse\settings.toml`, edited in the app window): hotkey, cost on the bar (on by default; `bar_cost`), zoom, extra roots (folders read besides the defaults, optionally polled), context window per model-name prefix. Start with Windows adds or removes an `HKCU\…\Run` entry; it is off by default.
+- **Settings** (`%APPDATA%\nuff-pulse\settings.toml`, on macOS `~/Library/Application Support/nuff-pulse/settings.toml`, edited in the app window): hotkey, cost on the bar (on by default; `bar_cost`), zoom, extra roots (folders read besides the defaults, optionally polled), context window per model-name prefix. Start with Windows adds or removes an `HKCU\…\Run` entry; it is off by default.
 - **WSL**: the `~/.claude`, `~/.copilot` and `~/.nuff-pulse` folders of each *running* distro are read through `\\wsl.localhost\<distro>\` and polled every 5 s; the list of running distros is refreshed every 30 s. Stopped distros are never started.
 
 Only one widget runs per Windows session; starting it again shows the bar.
@@ -111,9 +129,17 @@ pwsh tools/measure.ps1 -Idle
 
 `tools/measure.ps1` stops a running widget, starts the release build and reports its private memory, CPU and exe size (`-App` opens the app window; `-Idle` starts it with empty home and settings folders, so only running WSL distros are read: stop their agents, or the distros, for a no-session figure).
 
+The macOS app bundle is built on a Mac with the Rust targets `aarch64-apple-darwin` and `x86_64-apple-darwin`:
+
+```sh
+macos/bundle.sh
+```
+
+It writes `dist/nuff-pulse-<version>-macos-universal.zip` (and its `.sha256`): `nuff-pulse.app` with one binary for both architectures, `macos/Info.plist`, an icon made by `examples/iconset.rs` (the same drawing as the tray icon) and an ad-hoc signature, plus the README, CHANGELOG and licence. The macOS shell parts are `src/desktop_mac.rs` and `src/shell_mac.rs`, with the same functions as the Windows `src/desktop.rs` and `src/shell.rs`.
+
 ## Releasing
 
-CI (`.github/workflows/nuff-pulse.yml`) checks formatting (`cargo fmt --check`) and runs the tests, clippy and a release build on every change to the widget or its hook plugins. To release:
+CI (`.github/workflows/nuff-pulse.yml`) checks formatting (`cargo fmt --check`) and runs the tests, clippy and a release build on Windows and on macOS on every change to the widget or its hook plugins, and keeps the builds for 14 days as the run's artifacts `nuff-pulse-exe` and `nuff-pulse-macos`. To release:
 
 1. Set `version` in `Cargo.toml`, run `cargo build` so `Cargo.lock` follows, rename `## Unreleased` in `CHANGELOG.md` to `## <version>` and commit all three. CI builds with `--locked` and the release job needs that CHANGELOG section, so a tag without them fails before anything is published.
-2. Push a tag `apps/nuff-pulse/v<version>`. CI checks that the tag matches `Cargo.toml`, builds the exe and publishes a GitHub release with `nuff-pulse-<version>-windows-x64.zip` (exe, README, CHANGELOG, licence), its SHA-256 and the CHANGELOG section as notes.
+2. Push a tag `apps/nuff-pulse/v<version>`. CI checks that the tag matches `Cargo.toml`, builds the exe and the app bundle and publishes a GitHub release with `nuff-pulse-<version>-windows-x64.zip` (exe, README, CHANGELOG, licence), `nuff-pulse-<version>-macos-universal.zip` (app bundle, README, CHANGELOG, licence), their SHA-256 files and the CHANGELOG section as notes.

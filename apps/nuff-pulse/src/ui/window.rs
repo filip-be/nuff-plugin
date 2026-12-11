@@ -154,7 +154,7 @@ fn sessions(ui: &mut Ui, shared: &Shared, w: &mut WinState, rows: &[Row], now: f
                         }
                         let runtime = match &r.key.origin {
                             nuff_pulse::model::Origin::Wsl(d) => format!("{} · WSL {d}", r.label),
-                            nuff_pulse::model::Origin::Windows => r.label.clone(),
+                            nuff_pulse::model::Origin::Local => r.label.clone(),
                         };
                         ui.label(runtime).on_hover_text(fmt::place(r));
                         ui.label(
@@ -362,7 +362,7 @@ fn settings_tab(ui: &mut Ui, shared: &Shared, w: &mut WinState) {
                 ui.add(egui::TextEdit::singleline(&mut w.edit.hotkey).desired_width(160.0));
                 let parsed = settings::parse_hotkey(&w.edit.hotkey);
                 let note = match (parsed, w.hotkey_ok) {
-                    (None, _) => RichText::new("not a valid hotkey (e.g. Win+Alt+P)").color(look::level_color(ui, nuff_pulse::model::Level::Red)),
+                    (None, _) => RichText::new(format!("not a valid hotkey (e.g. {})", settings::DEFAULT_HOTKEY)).color(look::level_color(ui, nuff_pulse::model::Level::Red)),
                     (Some(_), Some(false)) => RichText::new("in use by another app").color(look::level_color(ui, nuff_pulse::model::Level::Amber)),
                     _ => RichText::new("").weak(),
                 };
@@ -371,7 +371,7 @@ fn settings_tab(ui: &mut Ui, shared: &Shared, w: &mut WinState) {
             ui.checkbox(&mut w.edit.bar_cost, "Show session cost in the list")
                 .on_hover_text("Each session's cost next to its context, and the total in the header");
             let mut autostart = nuff_pulse::desktop::autostart_enabled();
-            if ui.checkbox(&mut autostart, "Start with Windows").changed() {
+            if ui.checkbox(&mut autostart, nuff_pulse::desktop::AUTOSTART_LABEL).changed() {
                 nuff_pulse::desktop::set_autostart(autostart);
             }
 
@@ -451,7 +451,7 @@ fn settings_tab(ui: &mut Ui, shared: &Shared, w: &mut WinState) {
             let roots = shared.data.lock().unwrap().roots.clone();
             for r in roots {
                 let origin = match &r.origin {
-                    nuff_pulse::model::Origin::Windows => String::new(),
+                    nuff_pulse::model::Origin::Local => String::new(),
                     nuff_pulse::model::Origin::Wsl(d) => format!(" (WSL {d})"),
                 };
                 ui.with_layout(Layout::left_to_right(Align::Min), |ui| {

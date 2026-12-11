@@ -153,10 +153,47 @@ def linux_chain(limit=24, proc=Path("/proc")):
     return chain
 
 
+def mac_chain(limit=24):
+    """[(pid, name, started unix s)] from this process upward (libproc, macOS)."""
+    import ctypes as c
+
+    class Info(c.Structure):  # struct proc_bsdinfo
+        _fields_ = [
+            ("flags", c.c_uint32), ("status", c.c_uint32), ("xstatus", c.c_uint32),
+            ("pid", c.c_uint32), ("ppid", c.c_uint32), ("uid", c.c_uint32), ("gid", c.c_uint32),
+            ("ruid", c.c_uint32), ("rgid", c.c_uint32), ("svuid", c.c_uint32),
+            ("svgid", c.c_uint32), ("rfu", c.c_uint32), ("comm", c.c_char * 16),
+            ("name", c.c_char * 32), ("nfiles", c.c_uint32), ("pgid", c.c_uint32),
+            ("pjobc", c.c_uint32), ("tdev", c.c_uint32), ("tpgid", c.c_uint32),
+            ("nice", c.c_int32), ("start_sec", c.c_uint64), ("start_usec", c.c_uint64),
+        ]
+
+    lib = c.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+    pidinfo = lib.proc_pidinfo
+    pidinfo.restype = c.c_int
+    pidinfo.argtypes = [c.c_int, c.c_int, c.c_uint64, c.c_void_p, c.c_int]
+
+    chain, pid, child_started = [], os.getpid(), float("inf")
+    while pid > 0 and len(chain) < limit and pid not in {p for p, _, _ in chain}:
+        info = Info()
+        if pidinfo(pid, 3, 0, c.byref(info), c.sizeof(info)) != c.sizeof(info):  # PROC_PIDTBSDINFO
+            break
+        started = info.start_sec + info.start_usec / 1e6
+        # A parent started after its child means the pid was reused: stop.
+        if started > child_started:
+            break
+        name = (info.name or info.comm).decode("utf-8", "replace")
+        chain.append((pid, name, started))
+        pid, child_started = info.ppid, started
+    return chain
+
+
 def host_info():
     """The `host` object: OS, the agent's pid and start time, and its ancestors."""
     if os.name == "nt":
         host, reader = {"os": "windows"}, windows_chain
+    elif sys.platform == "darwin":
+        host, reader = {"os": "macos"}, mac_chain
     elif sys.platform.startswith("linux"):
         distro = os.environ.get("WSL_DISTRO_NAME")
         host = {"os": "wsl", "distro": short(distro, 64)} if distro else {"os": "linux"}

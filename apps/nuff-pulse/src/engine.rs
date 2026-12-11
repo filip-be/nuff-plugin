@@ -548,22 +548,21 @@ impl Engine {
         Some(text)
     }
 
-    /// Windows sessions: Claude by agent pid (+ creation time) or status-file
-    /// pid (+ procStart); Copilot by its `inuse.<pid>.hold`. Others stay
-    /// unknown and fall back to the 2 h activity window.
+    /// Local sessions (Windows, macOS): Claude by agent pid (+ creation time)
+    /// or status-file pid (+ procStart); Copilot by its `inuse.<pid>.hold`
+    /// (on macOS also `.lock`, by pid). WSL sessions stay unknown and fall
+    /// back to the 2 h activity window.
     pub fn check_liveness(&mut self, now: f64) {
         let probe = (self.opts.probe)();
         let copilot_roots: Vec<Root> = self
             .roots
             .iter()
-            .filter(|r| r.kind == RootKind::Copilot && r.origin == Origin::Windows)
+            .filter(|r| r.kind == RootKind::Copilot && r.origin == Origin::Local)
             .cloned()
             .collect();
         let mut changed = false;
         for (key, s) in self.model.sessions.iter_mut() {
-            if key.origin != Origin::Windows
-                || s.root_gone
-                || now - s.last_activity() > ACTIVE_WINDOW
+            if key.origin != Origin::Local || s.root_gone || now - s.last_activity() > ACTIVE_WINDOW
             {
                 continue;
             }
@@ -704,7 +703,7 @@ pub fn claude_liveness(
     if let Some(h) = hooks
         .host
         .as_ref()
-        .filter(|h| h.os.as_deref() == Some("windows"))
+        .filter(|h| h.os.as_deref() == Some(crate::util::NATIVE_OS))
         && let Some(pid) = h.agent_pid
     {
         candidates.push((pid, h.agent_started));
@@ -727,36 +726,58 @@ pub fn claude_liveness(
 
 /// Live when an `inuse.<pid>.hold` is held and its pid runs; a missing
 /// `.hold` means ended; an openable leftover means not live.
+///
+/// Where a file's hold cannot be seen (macOS: `Hold::Present`), the pids of
+/// the `.hold` and `.lock` files decide: live when one runs, not live when
+/// none does, and unknown (not ended) when there is no such file at all.
 pub fn copilot_liveness(
     probe: &dyn Probe,
     dir: &Path,
 ) -> (Liveness, Option<u32>, Option<LockProcess>) {
     let mut any_unknown = false;
     let mut any_hold = false;
+    let mut any_present = false;
+    let mut held: Vec<u32> = Vec::new();
+    let mut locks: Vec<u32> = Vec::new();
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
-        let Some(pid) = name
-            .ends_with(".hold")
-            .then(|| roots::lock_pid(&name))
-            .flatten()
-        else {
+        let Some(pid) = roots::lock_pid(&name) else {
             continue;
         };
+        if name.ends_with(".lock") {
+            locks.push(pid);
+            continue;
+        }
         any_hold = true;
         match probe.hold(&entry.path()) {
-            Hold::Held => match probe.alive(pid, None) {
-                Some(true) => {
-                    let lock = probe.exe_and_parent(pid).map(|(exe, parent)| LockProcess {
-                        exe: Some(exe),
-                        parent_exe: parent,
-                    });
-                    return (Liveness::Live, Some(pid), lock);
-                }
-                Some(false) => {}
-                None => any_unknown = true,
-            },
+            Hold::Held => held.push(pid),
+            Hold::Present => {
+                any_present = true;
+                held.push(pid);
+            }
             Hold::Free | Hold::Missing => {}
             Hold::Unknown => any_unknown = true,
+        }
+    }
+    // No hold to see: the `.lock` files' pids decide too, and with no file
+    // at all nothing says the session ended.
+    if any_present || (!any_hold && !probe.holds_visible()) {
+        if !any_hold && locks.is_empty() {
+            return (Liveness::Unknown, None, None);
+        }
+        held.extend(locks);
+    }
+    for pid in held {
+        match probe.alive(pid, None) {
+            Some(true) => {
+                let lock = probe.exe_and_parent(pid).map(|(exe, parent)| LockProcess {
+                    exe: Some(exe),
+                    parent_exe: parent,
+                });
+                return (Liveness::Live, Some(pid), lock);
+            }
+            Some(false) => {}
+            None => any_unknown = true,
         }
     }
     if any_unknown || (!any_hold && !dir.is_dir()) {

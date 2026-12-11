@@ -528,7 +528,7 @@ unsafe fn show_menu(hwnd: HWND) {
         item(CMD_OPEN_APP, "Open app", false);
         item(CMD_SETTINGS, "Settings", false);
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-        item(CMD_AUTOSTART, "Start with Windows", autostart);
+        item(CMD_AUTOSTART, desktop::AUTOSTART_LABEL, autostart);
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         item(CMD_QUIT, "Quit", false);
         let mut pt = POINT { x: 0, y: 0 };
