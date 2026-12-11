@@ -357,7 +357,9 @@ impl Engine {
                 }
             }
             if found_root && (exists || (known && !unknown)) {
-                let missing = !exists;
+                // Only parsing a replacement clears an observed deletion:
+                // an empty or partial new file must not expose cached data.
+                let missing = !exists || s.copilot_log_missing;
                 if s.copilot_log_missing != missing {
                     s.copilot_log_missing = missing;
                     self.generation += 1;

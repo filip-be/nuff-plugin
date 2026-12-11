@@ -223,9 +223,16 @@ fn deleted_copilot_logs_disappear_despite_hooks_and_can_be_recreated() {
         );
 
         // Recreate a larger log: it must not reuse the old tail offset or title.
-        append(&events, &message(&"A real request ".repeat(20)));
+        std::fs::write(&events, "").unwrap();
         engine.poll(now + 65.0);
-        let rows = engine.model.rows(now + 65.0, 0.0);
+        assert!(engine.model.rows(now + 65.0, 0.0).is_empty());
+        let replacement = message(&"A real request ".repeat(20));
+        append(&events, &replacement[..replacement.len() - 1]);
+        engine.poll(now + 71.0);
+        assert!(engine.model.rows(now + 71.0, 0.0).is_empty());
+        append(&events, "\n");
+        engine.poll(now + 77.0);
+        let rows = engine.model.rows(now + 77.0, 0.0);
         assert_eq!(rows.len(), 1);
         assert!(rows[0].title.starts_with("A real request "));
     }
