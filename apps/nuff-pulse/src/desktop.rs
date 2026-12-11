@@ -18,6 +18,22 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SWP_NOACTIVATE, SWP_NOSIZE, SetWindowPos, ShowWindow, SystemParametersInfoW,
 };
 
+/// What the tray menu and the settings call autostart.
+pub const AUTOSTART_LABEL: &str = "Start with Windows";
+
+/// The HWND of an eframe window handle; 0 when there is none.
+pub fn handle_of(raw: raw_window_handle::RawWindowHandle) -> isize {
+    match raw {
+        raw_window_handle::RawWindowHandle::Win32(h) => h.hwnd.get(),
+        _ => 0,
+    }
+}
+
+/// Makes the bar a widget: Windows 11 rounded corners.
+pub fn prepare_bar(hwnd: isize) {
+    round_corners(hwnd);
+}
+
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }

@@ -1,5 +1,6 @@
 //! Process facts for liveness and labels: Toolhelp32 and GetProcessTimes on
-//! Windows, never WMI. On other systems every query answers "unknown".
+//! Windows, never WMI; libproc (`proc_pidinfo`) on macOS. On other systems
+//! every query answers "unknown".
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -20,6 +21,9 @@ pub enum Hold {
     Free,
     /// The file does not exist.
     Missing,
+    /// The file exists, and this system cannot tell whether it is held
+    /// (macOS: no sharing modes): its pid decides.
+    Present,
     /// Any other error.
     Unknown,
 }
@@ -30,6 +34,11 @@ pub trait Probe {
     /// (Unix seconds, ±1 s); `Some(false)` when not; `None` when unknown.
     fn alive(&self, pid: u32, started: Option<f64>) -> Option<bool>;
     fn hold(&self, path: &Path) -> Hold;
+    /// Whether this system shows a `.hold` that is held (Windows sharing
+    /// modes); where it does not, a missing `.hold` proves nothing.
+    fn holds_visible(&self) -> bool {
+        true
+    }
     /// Executable name of `pid` and of its parent.
     fn exe_and_parent(&self, pid: u32) -> Option<(String, Option<String>)>;
 }
@@ -53,17 +62,22 @@ impl Default for SystemProbe {
 
 impl Probe for SystemProbe {
     fn alive(&self, pid: u32, started: Option<f64>) -> Option<bool> {
-        if cfg!(not(windows)) {
+        if cfg!(not(any(windows, target_os = "macos"))) {
             return None;
         }
         let Some(created) = process_created(pid) else {
-            return Some(false);
+            // Runs, but its facts cannot be read (another user's): unknown.
+            return if exists(pid) { None } else { Some(false) };
         };
         Some(started.is_none_or(|s| (s - created).abs() <= 1.0))
     }
 
     fn hold(&self, path: &Path) -> Hold {
         hold_state(path)
+    }
+
+    fn holds_visible(&self) -> bool {
+        cfg!(windows)
     }
 
     fn exe_and_parent(&self, pid: u32) -> Option<(String, Option<String>)> {
@@ -81,7 +95,15 @@ pub fn hold_state(path: &Path) -> Hold {
         use std::os::windows::fs::OpenOptionsExt;
         o.share_mode(0);
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        return if path.exists() {
+            Hold::Present
+        } else {
+            Hold::Missing
+        };
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         return if path.exists() {
             Hold::Unknown
@@ -136,9 +158,104 @@ pub fn snapshot() -> HashMap<u32, ProcInfo> {
     out
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn snapshot() -> HashMap<u32, ProcInfo> {
+    let mut out = HashMap::new();
+    unsafe {
+        let n = libc::proc_listallpids(std::ptr::null_mut(), 0);
+        if n <= 0 {
+            return out;
+        }
+        // Room for processes started between the two calls.
+        let mut pids = vec![0 as libc::pid_t; n as usize + 64];
+        let bytes = (pids.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
+        let n = libc::proc_listallpids(pids.as_mut_ptr() as *mut libc::c_void, bytes);
+        for &pid in pids.iter().take(n.max(0) as usize) {
+            let Some(info) = bsd_info(pid as u32) else {
+                continue;
+            };
+            out.insert(
+                pid as u32,
+                ProcInfo {
+                    pid: pid as u32,
+                    ppid: info.pbi_ppid,
+                    exe: exe_name(pid as u32, &info),
+                },
+            );
+        }
+    }
+    out
+}
+
+/// The BSD facts of a process (parent, name, start time); `None` when it
+/// does not run, is a zombie or belongs to someone the caller cannot see.
+#[cfg(target_os = "macos")]
+fn bsd_info(pid: u32) -> Option<libc::proc_bsdinfo> {
+    if pid == 0 {
+        return None;
+    }
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let n = unsafe {
+        libc::proc_pidinfo(
+            pid as libc::c_int,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            &mut info as *mut _ as *mut libc::c_void,
+            size,
+        )
+    };
+    const SZOMB: u32 = 5;
+    (n == size && info.pbi_status != SZOMB).then_some(info)
+}
+
+/// The executable's file name (`Terminal`, `Code Helper (Plugin)`), else the
+/// short command name.
+#[cfg(target_os = "macos")]
+fn exe_name(pid: u32, info: &libc::proc_bsdinfo) -> String {
+    let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    let n = unsafe {
+        libc::proc_pidpath(
+            pid as libc::c_int,
+            buf.as_mut_ptr() as *mut libc::c_void,
+            buf.len() as u32,
+        )
+    };
+    if n > 0 {
+        let path = String::from_utf8_lossy(&buf[..n as usize]).to_string();
+        let name = crate::util::folder_name(&path);
+        if !name.is_empty() {
+            return name;
+        }
+    }
+    let comm: Vec<u8> = info
+        .pbi_comm
+        .iter()
+        .take_while(|c| **c != 0)
+        .map(|c| *c as u8)
+        .collect();
+    String::from_utf8_lossy(&comm).to_string()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn snapshot() -> HashMap<u32, ProcInfo> {
     HashMap::new()
+}
+
+/// True when a process with this pid exists (even one the caller may not
+/// inspect).
+#[cfg(unix)]
+fn exists(pid: u32) -> bool {
+    if pid == 0 || pid > i32::MAX as u32 {
+        return false;
+    }
+    let r = unsafe { libc::kill(pid as libc::pid_t, 0) };
+    r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(not(unix))]
+fn exists(_pid: u32) -> bool {
+    false
 }
 
 /// Creation time (Unix seconds) of a running process; `None` when it does
@@ -174,9 +291,44 @@ pub fn process_created(pid: u32) -> Option<f64> {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn process_created(pid: u32) -> Option<f64> {
+    let info = bsd_info(pid)?;
+    Some(info.pbi_start_tvsec as f64 + info.pbi_start_tvusec as f64 / 1e6)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn process_created(_pid: u32) -> Option<f64> {
     None
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod mac_tests {
+    use super::*;
+
+    #[test]
+    fn own_process_is_alive_with_matching_start() {
+        let pid = std::process::id();
+        let created = process_created(pid).unwrap();
+        assert!((crate::util::now() - created).abs() < 3600.0);
+        let p = SystemProbe::new();
+        assert_eq!(p.alive(pid, Some(created)), Some(true));
+        assert_eq!(p.alive(pid, Some(created - 100.0)), Some(false));
+        let (exe, parent) = p.exe_and_parent(pid).unwrap();
+        assert!(!exe.is_empty());
+        assert!(parent.is_some());
+    }
+
+    #[test]
+    fn hold_states() {
+        let dir = std::env::temp_dir().join(format!("nuff-pulse-hold-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("inuse.1.hold");
+        assert_eq!(hold_state(&path), Hold::Missing);
+        std::fs::write(&path, b"").unwrap();
+        assert_eq!(hold_state(&path), Hold::Present);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 #[cfg(all(test, windows))]

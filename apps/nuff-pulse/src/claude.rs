@@ -410,11 +410,14 @@ pub struct ClaudeStatus {
 impl ClaudeStatus {
     pub fn parse(text: &str) -> Option<ClaudeStatus> {
         let v: Value = serde_json::from_str(text).ok()?;
+        // FILETIME ticks on Windows; another format (other systems) gives an
+        // implausible time and is ignored, so liveness goes by pid alone.
         let proc_start = match v.get("procStart") {
             Some(Value::String(s)) => s.parse::<u64>().ok().map(util::filetime_to_unix),
             Some(Value::Number(n)) => n.as_u64().map(util::filetime_to_unix),
             _ => None,
-        };
+        }
+        .filter(|t| (946_684_800.0..4_102_444_800.0).contains(t));
         Some(ClaudeStatus {
             pid: u32::try_from(util::u(&v, "pid")?).ok()?,
             session_id: util::s(&v, "sessionId")?.to_string(),

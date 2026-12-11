@@ -2,7 +2,7 @@
 name = "nuff-pulse"
 version = "1.2.0"
 edition = "2024"
-description = "Windows widget listing active local Claude and GitHub Copilot agent sessions"
+description = "Windows and macOS widget listing active local Claude and GitHub Copilot agent sessions"
 license = "MIT"
 publish = false
 
@@ -43,6 +43,26 @@ windows-sys = { version = "0.101", features = [
     # CreateMutexW takes a SECURITY_ATTRIBUTES pointer, so it is gated on this.
     "Win32_Security",
 ] }
+
+[target.'cfg(unix)'.dependencies]
+# Local midnight (localtime_r) and, on macOS, process facts (libproc).
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# FSEvents, the macOS file watcher.
+notify = { version = "9", default-features = false, features = ["macos_fsevent"] }
+# The menu bar icon and its menu, and the global hotkey (Carbon hot keys,
+# no Accessibility permission needed).
+tray-icon = { version = "0.21", default-features = false }
+global-hotkey = "0.7"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSGeometry", "NSString", "NSThread"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSResponder", "NSRunningApplication", "NSScreen", "NSView", "NSWindow", "NSGraphics"] }
+dispatch2 = "0.3"
+
+[dev-dependencies]
+# `examples/iconset.rs` writes the PNGs of the macOS app icon.
+png = "0.18"
 
 [profile.release]
 opt-level = "s"

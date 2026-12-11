@@ -2,7 +2,7 @@
 
 Hooks for **Claude Code only** that record each session's state to a local file (working, needs you, done, error or ended) and, while the session runs, its cost so far to a second one. They use Claude Code's hook formats and do not run in other agents.
 
-The plugin only writes the files. The reader is the **nuff-pulse** widget, a small Windows app that lists your active agent sessions; get it from the [nuff-plugin releases](https://github.com/filip-be/nuff-plugin/releases) (tags `apps/nuff-pulse/v*`). Any other tool may read the files too: their formats are documented below.
+The plugin only writes the files. The reader is the **nuff-pulse** widget, a small Windows and macOS app that lists your active agent sessions; get it from the [nuff-plugin releases](https://github.com/filip-be/nuff-plugin/releases) (tags `apps/nuff-pulse/v*`). Any other tool may read the files too: their formats are documented below.
 
 ## Terms
 
@@ -67,7 +67,7 @@ The plugin only writes the files. The reader is the **nuff-pulse** widget, a sma
 | `detail` | Human-readable text, one line, at most 200 characters; optional |
 | `cwd` | The session's working directory |
 | `log_path` | The session's transcript file |
-| `host.os` | `windows`, `wsl` or `linux` (other systems: Python's `sys.platform`) |
+| `host.os` | `windows`, `macos`, `wsl` or `linux` (other systems: Python's `sys.platform`) |
 | `host.distro` | The WSL distro name (`WSL_DISTRO_NAME`); only when `os` is `wsl` |
 | `host.agent_pid` | The Agent's process id (a Linux pid inside WSL) |
 | `host.agent_started` | The Agent's start time, Unix seconds; with `agent_pid` it tells a live Agent from a reused pid |
@@ -79,7 +79,7 @@ Readers should treat every field except `v`, `t`, `runtime` and `session_id` as 
 - A line is at most 4,000 bytes (UTF-8): when it would be longer, `detail`, then `log_path`, then `cwd`, then `host` are left out.
 - A line is written with a single append under a short file lock (`msvcrt.locking` on Windows, `flock` elsewhere), so concurrent hooks never mix their lines. When the lock is not free within 0.5 s, that line is dropped.
 - The plugin never deletes Pulse Files; nuff-pulse removes files of sessions that ended more than 24 hours ago.
-- Process facts come from Toolhelp32 on Windows and `/proc` on Linux; never WMI.
+- Process facts come from Toolhelp32 on Windows, libproc (`proc_pidinfo`) on macOS and `/proc` on Linux; never WMI.
 
 ## Cost File
 
@@ -111,7 +111,7 @@ Claude Code saves a session's cost to its transcript (a `cost-state` record) onl
 
 ## Prerequisites
 
-- Python 3.10+: on Windows the `py` launcher (`py -3 --version`), on Linux and macOS `python3` on `PATH`. The hook tries `py`, then `python3`; without either it does nothing.
+- Python 3.10+: on Windows the `py` launcher (`py -3 --version`), on Linux and macOS `python3` on `PATH` (on macOS the Command Line Tools' `python3`, 3.9, also works; without the tools, `/usr/bin/python3` asks to install them: `xcode-select --install`). The hook tries `py`, then `python3`; without either it does nothing.
 - On Windows, Git Bash or PowerShell 7 (`pwsh`): Claude Code runs hook commands in Git Bash when it is installed, else in PowerShell. The command does not run in Windows PowerShell 5.1.
 - For the Cost File, a Claude Code version that loads hooks modules (tested with 2.1.330). It needs nothing else installed.
 

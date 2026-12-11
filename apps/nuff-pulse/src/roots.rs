@@ -57,7 +57,7 @@ fn env_dir(name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// The Windows roots: `CLAUDE_CONFIG_DIR` or `~/.claude`, `COPILOT_HOME` or
+/// The local roots: `CLAUDE_CONFIG_DIR` or `~/.claude`, `COPILOT_HOME` or
 /// `~/.copilot`, and `~/.nuff-pulse`.
 pub fn default_roots() -> Vec<Root> {
     let mut roots = Vec::new();
@@ -67,7 +67,7 @@ pub fn default_roots() -> Vec<Root> {
             roots.push(Root {
                 kind,
                 path,
-                origin: Origin::Windows,
+                origin: Origin::Local,
                 poll: false,
             });
         }
@@ -151,7 +151,7 @@ pub fn copilot_dir(root: &Root, id: &str) -> PathBuf {
 pub fn list(root: &Root) -> Vec<(PathBuf, FileRef, f64)> {
     // Across the WSL boundary every file system call is a round trip, so a
     // polled root takes types and times from the directory listing itself.
-    // Windows roots ask each file: NTFS updates a listing's times lazily.
+    // Local roots ask each file: NTFS updates a listing's times lazily.
     let poll = root.poll;
     let mtime = |e: &std::fs::DirEntry| {
         // A listing's metadata describes a link itself, not its target.
@@ -210,7 +210,7 @@ mod tests {
         Root {
             kind,
             path: PathBuf::from("/r"),
-            origin: Origin::Windows,
+            origin: Origin::Local,
             poll: false,
         }
     }
@@ -289,7 +289,7 @@ mod tests {
             let r = |kind, dir: &str| Root {
                 kind,
                 path: base.join(dir),
-                origin: Origin::Windows,
+                origin: Origin::Local,
                 poll,
             };
             let names = |root: Root| {

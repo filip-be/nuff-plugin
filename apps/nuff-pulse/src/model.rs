@@ -56,10 +56,11 @@ pub struct Sig {
     pub provisional: bool,
 }
 
-/// Where a session runs. WSL sessions are told apart by distro, never by pid.
+/// Where a session runs: on this machine (Windows or macOS), or in a WSL
+/// distro. WSL sessions are told apart by distro, never by pid.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Origin {
-    Windows,
+    Local,
     Wsl(String),
 }
 
@@ -767,7 +768,7 @@ mod tests {
     fn key() -> SessionKey {
         SessionKey {
             runtime: Runtime::Claude,
-            origin: Origin::Windows,
+            origin: Origin::Local,
             id: "s".into(),
         }
     }

@@ -654,12 +654,16 @@ pub fn label(client_name: Option<&str>, lock: Option<&LockProcess>, wsl: bool) -
     }
     if client.starts_with("github") {
         if let Some(lp) = lock {
-            let exe = lp.exe.as_deref().unwrap_or("").to_ascii_lowercase();
-            let parent = lp.parent_exe.as_deref().unwrap_or("").to_ascii_lowercase();
-            if exe == "copilot-runtime.exe" && parent == "github.exe" {
+            // Compared without `.exe`, so macOS names match too.
+            let stem = |e: Option<&str>| {
+                let e = e.unwrap_or("").to_ascii_lowercase();
+                e.strip_suffix(".exe").map(str::to_string).unwrap_or(e)
+            };
+            let (exe, parent) = (stem(lp.exe.as_deref()), stem(lp.parent_exe.as_deref()));
+            if exe == "copilot-runtime" && parent == "github" {
                 return "Copilot app";
             }
-            if exe == "copilot.exe" {
+            if exe == "copilot" {
                 return "Copilot CLI";
             }
         }

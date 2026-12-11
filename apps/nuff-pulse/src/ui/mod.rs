@@ -1,6 +1,7 @@
 //! The widget: a floating bar (the root window), the app window (a second
 //! window, created hidden and shown on demand), the tray and hotkey (shell
-//! thread) and the engine (worker thread).
+//! thread on Windows, the main thread on macOS) and the engine (worker
+//! thread).
 //!
 //! Threads: the engine thread owns the `Engine`, reads files and publishes
 //! rows into `Shared`; the shell thread owns the tray icon and hotkey and
@@ -91,8 +92,8 @@ pub fn open_row(shared: &Shared, r: &Row) {
     }
 }
 
-/// Ctrl+mouse wheel (or a pinch) over a window zooms the bar and the app
-/// window together: 10 % per wheel notch, within the settings' limits.
+/// Ctrl+mouse wheel (Cmd on macOS, or a pinch) over a window zooms the bar
+/// and the app window together: 10 % per wheel notch, within the settings' limits.
 pub fn zoom_input(ctx: &egui::Context) {
     let mut z = ctx.zoom_factor();
     let before = z;
@@ -123,7 +124,7 @@ pub fn zoom_input(ctx: &egui::Context) {
     }
 }
 
-/// Windows sessions with an agent pid, or WSL sessions (by title); never an
+/// Local sessions with an agent pid, or WSL sessions (by title); never an
 /// ended session, whose window is gone or belongs to something else now.
 pub fn can_focus(r: &Row) -> bool {
     r.state != nuff_pulse::model::Display::Ended
@@ -170,7 +171,7 @@ struct App {
     fullscreen: bool,
     quitting: bool,
     layout: String,
-    /// Bar top-left last placed or seen (physical pixels).
+    /// Bar top-left last placed or seen (physical pixels; points on macOS).
     placed: Option<[i32; 2]>,
     /// A new hotkey being registered; it reaches the settings file only once
     /// registration succeeded.
@@ -181,6 +182,9 @@ struct App {
     save_zoom_at: Option<f64>,
     /// While a zoom resizes the bar: the right edge to keep and until when.
     keep_right: Option<(i32, f64)>,
+    /// macOS, while the bar resizes: the top edge to keep and until when
+    /// (AppKit may keep the bottom edge instead).
+    keep_top: Option<(i32, f64)>,
     placed_once: bool,
     /// Bar size last asked for, in points times zoom.
     last_size: egui::Vec2,
@@ -189,13 +193,12 @@ struct App {
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>, settings: Settings, open_app: bool) -> App {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        let hwnd = match cc.window_handle().map(|h| h.as_raw()) {
-            Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(),
-            _ => 0,
-        };
+        use raw_window_handle::HasWindowHandle;
+        let hwnd = cc
+            .window_handle()
+            .map_or(0, |h| desktop::handle_of(h.as_raw()));
         if hwnd != 0 {
-            desktop::round_corners(hwnd);
+            desktop::prepare_bar(hwnd);
         }
         let ctx = cc.egui_ctx.clone();
         ctx.set_zoom_factor(settings.zoom);
@@ -247,6 +250,7 @@ impl App {
             zoom_seen: ctx.zoom_factor(),
             save_zoom_at: None,
             keep_right: None,
+            keep_top: None,
             placed_once: false,
             last_size: egui::Vec2::ZERO,
             win,
@@ -334,6 +338,15 @@ impl App {
                 let w = r[2] - r[0];
                 desktop::move_window(self.hwnd, right - w, r[1]);
                 r = [right - w, r[1], right, r[3]];
+            }
+            _ => {}
+        }
+        match self.keep_top {
+            Some((_, until)) if now > until => self.keep_top = None,
+            Some((top, _)) if r[1] != top => {
+                let h = r[3] - r[1];
+                desktop::move_window(self.hwnd, r[0], top);
+                r = [r[0], top, r[2], top + h];
             }
             _ => {}
         }
@@ -510,7 +523,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if ctx.input(|i| i.viewport().close_requested()) && !self.quitting {
-            // Alt+F4 on the bar hides it; Quit is in the tray menu.
+            // Alt+F4 (Cmd+W) on the bar hides it; Quit is in the tray menu.
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.settings.bar_visible = false;
             self.save_settings();
@@ -558,6 +571,12 @@ impl eframe::App for App {
         if (zoomed - self.last_size).length() > 0.5 {
             self.last_size = zoomed;
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(out.size));
+            if cfg!(target_os = "macos")
+                && let Some(r) = desktop::window_rect(self.hwnd)
+            {
+                self.keep_top = Some((r[1], util::now() + 1.0));
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
         }
         // Countdowns change once a minute; the ring turns while working.
         let mut next = 60.0f64;
