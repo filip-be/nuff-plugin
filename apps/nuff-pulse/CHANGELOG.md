@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.1
 
 - Fixed phantom Copilot sessions: startup-only logs no longer appear as conversations, and cached rows disappear when VS Code or the Copilot app deletes their event logs, including temporary title-generation sessions.
 
