@@ -444,7 +444,7 @@ impl Model {
             // hook line yet) is not activity.
             .filter(|(_, s)| s.claude.is_some() || s.copilot.is_some() || s.hooks.last_t.is_some())
             .filter(|(_, s)| {
-                !s.copilot_log_missing && s.copilot.as_ref().is_none_or(|l| l.has_conversation)
+                !s.copilot_log_missing && s.copilot.as_ref().is_none_or(CopilotLog::is_conversation)
             })
             .map(|(k, s)| self.row(k, s, now))
             .filter(|r| r.active || r.hidden || r.last_activity >= today)

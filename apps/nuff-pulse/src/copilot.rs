@@ -132,6 +132,8 @@ pub struct CopilotLog {
     pub last_prompt: Option<String>,
     /// A main-thread message, rather than just runtime startup records.
     pub has_conversation: bool,
+    /// A main-thread model request (`session.usage_record`).
+    pub has_request: bool,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub permission_mode: Option<String>,
@@ -178,6 +180,15 @@ impl CopilotLog {
         if let Ok(v) = serde_json::from_str::<Value>(line) {
             self.apply(&v);
         }
+    }
+
+    /// A conversation worth listing: a main-thread message, and either a
+    /// main-thread model request or a state other than Idle. Background
+    /// sessions of the GitHub Copilot app (titled `context-engine`) carry
+    /// messages but never make a request, and are started or resumed idle.
+    pub fn is_conversation(&self) -> bool {
+        self.has_conversation
+            && (self.has_request || self.sig.as_ref().is_none_or(|s| s.state != State::Idle))
     }
 
     /// GitHub AI credits used so far, in billionths, including subagents.
@@ -443,6 +454,7 @@ impl CopilotLog {
                 if util::s(usage, "interactionType") == Some("conversation-subagent") {
                     return;
                 }
+                self.has_request = true;
                 if let Some(input) = util::u(usage, "inputTokens").filter(|&n| n > 0) {
                     self.context_tokens = Some(input);
                     self.context_approx = false;
