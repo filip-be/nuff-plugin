@@ -4,6 +4,7 @@
 
 use crate::claude::{ClaudeLog, ClaudeStatus};
 use crate::copilot::{CopilotLog, HISTORY_RECORDS, LockProcess, Workspace};
+use crate::freehand::{self, FreehandLog};
 use crate::model::{ACTIVE_WINDOW, Liveness, Model, Origin, Runtime, SessionKey, State};
 use crate::procs::{Hold, Probe, SystemProbe};
 use crate::pulse::{self, HookState};
@@ -309,7 +310,7 @@ impl Engine {
             None => (0..self.roots.len()).collect(),
         };
         for i in indices {
-            for (path, fref, mtime) in roots::list(&self.roots[i]) {
+            for (path, fref, mtime) in roots::list(&self.roots[i], keep_since) {
                 let tracked = self.files.contains_key(&path);
                 // Status files describe running processes: always read.
                 let recent = mtime >= keep_since || matches!(fref, FileRef::ClaudeStatus(_));
@@ -320,7 +321,13 @@ impl Engine {
             let missing: Vec<(PathBuf, FileRef)> = self
                 .files
                 .iter()
-                .filter(|(_, t)| t.root == i && matches!(t.fref, FileRef::CopilotEvents(_)))
+                .filter(|(_, t)| {
+                    t.root == i
+                        && matches!(
+                            t.fref,
+                            FileRef::CopilotEvents(_) | FileRef::FreehandJournal(_)
+                        )
+                })
                 .filter(|(p, _)| matches!(p.try_exists(), Ok(false)))
                 .map(|(p, t)| (p.clone(), t.fref.clone()))
                 .collect();
@@ -469,6 +476,75 @@ impl Engine {
                 }
                 changed
             }
+            FileRef::FreehandJournal(id) => {
+                let first = !self.files.contains_key(path);
+                let key = self.key(root, Runtime::Freehand, id);
+                if matches!(path.try_exists(), Ok(false)) {
+                    self.freehand_gone(root, id, path);
+                    return;
+                }
+                let changed = self.tail(root, path, &fref).is_some_and(|(chunk, mtime)| {
+                    let s = self.model.session(key);
+                    if chunk.reset || s.freehand_missing {
+                        s.freehand = None;
+                    }
+                    s.freehand_missing = false;
+                    let log = s.freehand.get_or_insert_with(FreehandLog::new);
+                    chunk.head.iter().for_each(|l| log.apply_line(l));
+                    chunk.middle.iter().for_each(|l| log.apply_line(l));
+                    if chunk.skipped {
+                        log.forget_open();
+                    }
+                    chunk.lines.iter().for_each(|l| log.apply_line(l));
+                    s.log_mtime = Some(mtime);
+                    s.note_state();
+                    true
+                });
+                if first {
+                    // The other files can predate today (a resumed session).
+                    let dir = roots::freehand_dir(&self.roots[root], id);
+                    for (p, fr) in roots::freehand_files(&dir, id).into_iter().skip(1) {
+                        if p.exists() {
+                            self.process(root, &p, fr, now);
+                        }
+                    }
+                }
+                changed
+            }
+            FileRef::FreehandInfo(id)
+            | FileRef::FreehandConfig(id)
+            | FileRef::FreehandMeta(id)
+            | FileRef::FreehandTask(id) => {
+                let key = self.key(root, Runtime::Freehand, id);
+                let mtime = std::fs::metadata(path)
+                    .and_then(|m| m.modified())
+                    .map(util::unix)
+                    .unwrap_or(0.0);
+                // A file caught mid-write does not parse: the last read stays.
+                match self.read_whole(root, path, &fref) {
+                    Some(text) => {
+                        let s = self.model.session(key);
+                        let changed = match &fref {
+                            FileRef::FreehandInfo(_) => freehand::Info::parse(&text)
+                                .map(|i| s.freehand_info.replace(i.clone()) != Some(i)),
+                            FileRef::FreehandConfig(_) => freehand::Config::parse(&text)
+                                .map(|c| s.freehand_config.replace(c.clone()) != Some(c)),
+                            FileRef::FreehandMeta(_) => freehand::Meta::parse(&text, mtime)
+                                .map(|m| s.freehand_meta.replace(m.clone()) != Some(m)),
+                            _ => {
+                                let task = freehand::task_prompt(&text);
+                                Some(std::mem::replace(&mut s.freehand_task, task.clone()) != task)
+                            }
+                        }
+                        .unwrap_or(false);
+                        if changed {
+                            s.note_state();
+                        }
+                        changed
+                    }
+                    None => false,
+                }
+            }
             FileRef::Pulse(rt, id) => {
                 let key = self.key(root, *rt, id);
                 self.tail(root, path, &fref).is_some_and(|(chunk, _)| {
@@ -560,6 +636,27 @@ impl Engine {
         }
     }
 
+    /// A tracked FreeHand journal is gone. When its whole session folder is
+    /// (moved to FreeHand's trash or deleted), its files are no longer read
+    /// and its row is hidden; reading the journal again shows it.
+    fn freehand_gone(&mut self, root: usize, id: &str, journal: &Path) {
+        self.files.remove(journal);
+        let dir = roots::freehand_dir(&self.roots[root], id);
+        if !matches!(dir.try_exists(), Ok(false)) {
+            return;
+        }
+        for (p, _) in roots::freehand_files(&dir, id) {
+            self.files.remove(&p);
+        }
+        let key = self.key(root, Runtime::Freehand, id);
+        if let Some(s) = self.model.sessions.get_mut(&key)
+            && !s.freehand_missing
+        {
+            s.freehand_missing = true;
+            self.generation += 1;
+        }
+    }
+
     /// New complete lines of a log file and its modification time, `None`
     /// when nothing new.
     fn tail(&mut self, root: usize, path: &Path, fref: &FileRef) -> Option<(Chunk, f64)> {
@@ -610,8 +707,8 @@ impl Engine {
 
     /// Local sessions (Windows, macOS): Claude by agent pid (+ creation time)
     /// or status-file pid (+ procStart); Copilot by its `inuse.<pid>.hold`
-    /// (on macOS also `.lock`, by pid). WSL sessions stay unknown and fall
-    /// back to the 2 h activity window.
+    /// (on macOS also `.lock`, by pid). WSL and FreeHand sessions stay
+    /// unknown and fall back to the 2 h activity window.
     pub fn check_liveness(&mut self, now: f64) {
         let probe = (self.opts.probe)();
         let copilot_roots: Vec<Root> = self
@@ -642,6 +739,8 @@ impl Engine {
                         None => (Liveness::Unknown, None, None),
                     }
                 }
+                // No process facts on disk: the 2 h activity window decides.
+                Runtime::Freehand => (Liveness::Unknown, None, None),
             };
             if s.live != live || s.lock_pid != lock_pid {
                 if s.lock_pid != lock_pid {
@@ -713,6 +812,13 @@ impl Engine {
                     | FileRef::CopilotLock(id) => {
                         alive.contains(&(Runtime::Copilot, origin, id.clone()))
                     }
+                    FileRef::FreehandJournal(id)
+                    | FileRef::FreehandInfo(id)
+                    | FileRef::FreehandConfig(id)
+                    | FileRef::FreehandMeta(id)
+                    | FileRef::FreehandTask(id) => {
+                        alive.contains(&(Runtime::Freehand, origin, id.clone()))
+                    }
                     FileRef::Pulse(rt, id) => alive.contains(&(*rt, origin, id.clone())),
                     FileRef::ClaudeStatus(_) => true,
                 }
@@ -729,6 +835,11 @@ fn file_key(fref: &FileRef, origin: &Origin) -> Option<SessionKey> {
         FileRef::CopilotEvents(id) | FileRef::CopilotWorkspace(id) | FileRef::CopilotLock(id) => {
             (Runtime::Copilot, id)
         }
+        FileRef::FreehandJournal(id)
+        | FileRef::FreehandInfo(id)
+        | FileRef::FreehandConfig(id)
+        | FileRef::FreehandMeta(id)
+        | FileRef::FreehandTask(id) => (Runtime::Freehand, id),
         FileRef::Pulse(rt, id) => (*rt, id),
         FileRef::ClaudeStatus(_) => return None,
     };
@@ -750,6 +861,8 @@ fn anchors(fref: &FileRef) -> &'static [&'static str] {
             "\"type\":\"session.shutdown\"",
             "\"type\":\"abort\"",
         ],
+        // FreeHand writes JSON with Python's default separators.
+        FileRef::FreehandJournal(_) => &["\"kind\": \"user\"", "\"kind\": \"model_call\""],
         _ => &[],
     }
 }

@@ -2,7 +2,7 @@
 name = "nuff-pulse"
 version = "1.3.0"
 edition = "2024"
-description = "Windows and macOS widget listing active local Claude and GitHub Copilot agent sessions"
+description = "Windows and macOS widget listing active local Claude, GitHub Copilot and FreeHand agent sessions"
 license = "MIT"
 publish = false
 

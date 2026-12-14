@@ -377,12 +377,12 @@ fn settings_tab(ui: &mut Ui, shared: &Shared, w: &mut WinState) {
 
             ui.add_space(10.0);
             ui.heading("Extra roots");
-            ui.label(RichText::new("Folders read in addition to ~/.claude, ~/.copilot, ~/.nuff-pulse and running WSL distros.").weak());
+            ui.label(RichText::new("Folders read in addition to ~/.claude, ~/.copilot, ~/.freehand, ~/.nuff-pulse and running WSL distros.").weak());
             let mut remove = None;
             egui::Grid::new("roots").num_columns(4).spacing([8.0, 4.0]).show(ui, |ui| {
                 for (i, r) in w.edit.extra_roots.iter_mut().enumerate() {
                     egui::ComboBox::from_id_salt(("kind", i)).selected_text(r.kind.clone()).show_ui(ui, |ui| {
-                        for k in ["claude", "copilot", "pulse"] {
+                        for k in ["claude", "copilot", "freehand", "pulse"] {
                             ui.selectable_value(&mut r.kind, k.to_string(), k);
                         }
                     });

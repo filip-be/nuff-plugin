@@ -1,0 +1,9 @@
+{"ts": 1797279132.793, "turn": 0, "kind": "user", "text": "<context><str:168></context>\n\nCreate hello.txt\ncontaining hello.", "images": 0}
+{"ts": 1797279132.801, "turn": 1, "kind": "model_call", "request": 1, "model": "fake", "request_model": "fake", "status": "completed", "input_tokens": 1000, "cached_tokens": 900, "cache_write_tokens": 0, "output_tokens": 50, "reasoning_tokens": 20, "cost_usd": 0.0044, "latency_s": 0.0, "incomplete": null}
+{"ts": 1797279132.801, "turn": 1, "kind": "tool_call", "tool": "bash", "args": "{\"command\": \"echo hello > hello.txt\"}"}
+{"ts": 1797279132.818, "turn": 1, "kind": "tool_result", "tool": "bash", "exit_code": 0, "killed": false, "duration_s": 0.0, "chars": 0, "output": "<str:77>"}
+{"ts": 1797279132.835, "turn": 2, "kind": "model_call", "request": 2, "model": "fake", "request_model": "fake", "status": "completed", "input_tokens": 1001, "cached_tokens": 900, "cache_write_tokens": 0, "output_tokens": 50, "reasoning_tokens": 20, "cost_usd": 0.00441, "latency_s": 0.0, "incomplete": null}
+{"ts": 1797279132.836, "turn": 2, "kind": "assistant", "text": "<str:8>"}
+{"ts": 1797279132.839, "turn": 2, "kind": "user", "text": "Now say bye", "images": 0}
+{"ts": 1797279132.85, "turn": 3, "kind": "model_call", "request": 3, "model": "fake", "request_model": "fake", "status": "completed", "input_tokens": 1002, "cached_tokens": 900, "cache_write_tokens": 0, "output_tokens": 50, "reasoning_tokens": 20, "cost_usd": 0.00442, "latency_s": 0.0, "incomplete": null}
+{"ts": 1797279132.85, "turn": 3, "kind": "assistant", "text": "<str:4>"}

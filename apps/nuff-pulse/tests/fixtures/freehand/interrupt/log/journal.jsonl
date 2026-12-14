@@ -1,0 +1,4 @@
+{"ts": 1797279132.875, "turn": 0, "kind": "user", "text": "<context><str:168></context>\n\nSleep a while", "images": 0}
+{"ts": 1797279132.882, "turn": 1, "kind": "model_call", "request": 1, "model": "fake", "request_model": "fake", "status": "completed", "input_tokens": 1000, "cached_tokens": 900, "cache_write_tokens": 0, "output_tokens": 50, "reasoning_tokens": 20, "cost_usd": 0.0044, "latency_s": 0.0, "incomplete": null}
+{"ts": 1797279132.882, "turn": 1, "kind": "tool_call", "tool": "bash", "args": "{\"command\": \"sleep 5\"}"}
+{"ts": 1797279133.901, "turn": 1, "kind": "interrupt"}

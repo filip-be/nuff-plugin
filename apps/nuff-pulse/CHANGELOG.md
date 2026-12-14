@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- [FreeHand](https://github.com/microsoft/FreeHand) sessions are listed, from `~/.freehand/sessions/` (`FREEHAND_HOME` is honoured) and, on Windows, from `~/.freehand` in running WSL distros. No plugin is needed: the session's journal gives Working, the running command, the prompts and the model, and `meta.json` the end of each turn (Done, or Error for `context_full`, `error`, `stopped_max_cost` and the other stops), the context size and the cost. The title is FreeHand's own (auto-titling or `/rename`), else the first prompt, else the first line of a headless run's task. FreeHand sessions have no liveness or Focus (they leave the bar 2 h after their last activity) and no cache countdown. Sessions moved to FreeHand's trash or deleted disappear. Only session folders changed since the start of the day are looked into. Extra roots take the kind `freehand`.
+
 ## 1.3.0
 
 - macOS support (11 Big Sur or later, Apple silicon and Intel): `nuff-pulse-<version>-macos-universal.zip` holds `nuff-pulse.app`. The bar floats on every Space (not over full-screen apps), the tray icon is a menu bar icon, the hotkey defaults to **Ctrl+Option+P**, **Open at Login** adds a LaunchAgent, and the settings live in `~/Library/Application Support/nuff-pulse/settings.toml`. Clicking a row brings the app that hosts the session (Terminal, iTerm2, VS Code, the Claude app...) to the front with its most recent window. Liveness comes from the agent's pid (libproc): Claude by the hook's agent pid or the status file's pid, Copilot by the pids of its `inuse.<pid>.hold` and `.lock` files.

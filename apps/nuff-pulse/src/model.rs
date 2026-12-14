@@ -1,14 +1,15 @@
 //! Sessions and their reduced state.
 //!
 //! Each session has up to three state sources, each keeping only its newest
-//! signal: the log (transcript or events.jsonl), Claude's status file and the
-//! hook lines. The reducer orders them by timestamp and folds them, so the
+//! signal: the log (transcript, events.jsonl or FreeHand's journal), a status
+//! (Claude's status file or FreeHand's `meta.json`) and the hook lines. The reducer orders them by timestamp and folds them, so the
 //! newest wins, with one rule: a status `idle` after Working or Needs you
 //! means the turn stopped (Done), except while Claude background agents or
 //! shell commands still run (Working). A failed liveness check ends the session.
 
 use crate::claude::{self, ClaudeLog, ClaudeStatus};
 use crate::copilot::{self, CopilotLog, LockProcess, PROVISIONAL_DONE_DELAY, Workspace};
+use crate::freehand::{self, FreehandLog};
 use crate::pulse::{HookState, LiveCost};
 use crate::util;
 use std::collections::{HashMap, VecDeque};
@@ -23,6 +24,7 @@ const HISTORY: usize = 20;
 pub enum Runtime {
     Claude,
     Copilot,
+    Freehand,
 }
 
 impl Runtime {
@@ -30,6 +32,7 @@ impl Runtime {
         match self {
             Runtime::Claude => "claude",
             Runtime::Copilot => "copilot",
+            Runtime::Freehand => "freehand",
         }
     }
 }
@@ -111,6 +114,15 @@ pub struct Session {
     pub root_gone: bool,
     /// A previously read Copilot event log was deleted by its host.
     pub copilot_log_missing: bool,
+    /// FreeHand: the journal, `session.json`, `config.json`, `meta.json`
+    /// and the text of `task.md` (headless runs).
+    pub freehand: Option<FreehandLog>,
+    pub freehand_info: Option<freehand::Info>,
+    pub freehand_config: Option<freehand::Config>,
+    pub freehand_meta: Option<freehand::Meta>,
+    pub freehand_task: Option<String>,
+    /// A previously read FreeHand session folder was deleted.
+    pub freehand_missing: bool,
 }
 
 impl Session {
@@ -119,6 +131,7 @@ impl Session {
             .as_ref()
             .and_then(|c| c.sig.as_ref())
             .or(self.copilot.as_ref().and_then(|c| c.sig.as_ref()))
+            .or(self.freehand.as_ref().and_then(|c| c.sig.as_ref()))
     }
 
     /// The reduced state, `None` before any signal.
@@ -131,6 +144,13 @@ impl Session {
             sigs.push((LOG, s.clone()));
         }
         if let Some(s) = self.status.as_ref().and_then(ClaudeStatus::sig) {
+            sigs.push((STATUS, s));
+        }
+        // FreeHand's `meta.json` is a status too: `idle` after Working ends
+        // the turn.
+        if let (Some(m), Some(l)) = (&self.freehand_meta, &self.freehand)
+            && let Some(s) = m.sig(l)
+        {
             sigs.push((STATUS, s));
         }
         if let Some(s) = &self.hooks.sig {
@@ -227,6 +247,8 @@ impl Session {
             self.log_mtime,
             self.claude.as_ref().and_then(|c| c.last_write_t),
             self.copilot.as_ref().and_then(|c| c.last_write_t),
+            self.freehand.as_ref().and_then(|c| c.last_write_t),
+            self.freehand_meta.as_ref().map(|m| m.mtime),
             self.hooks.last_t,
             self.status.as_ref().and_then(|s| s.status_t),
         ]
@@ -443,9 +465,20 @@ impl Model {
             .iter()
             // A status file alone (a Claude process with no transcript or
             // hook line yet) is not activity.
-            .filter(|(_, s)| s.claude.is_some() || s.copilot.is_some() || s.hooks.last_t.is_some())
+            .filter(|(_, s)| {
+                s.claude.is_some()
+                    || s.copilot.is_some()
+                    || s.freehand.is_some()
+                    || s.hooks.last_t.is_some()
+            })
             .filter(|(_, s)| {
                 !s.copilot_log_missing && s.copilot.as_ref().is_none_or(|l| l.has_conversation)
+            })
+            // FreeHand creates the folder when it starts, before any message.
+            .filter(|(k, s)| {
+                k.runtime != Runtime::Freehand
+                    || (!s.freehand_missing
+                        && s.freehand.as_ref().is_some_and(|l| l.has_conversation))
             })
             .map(|(k, s)| self.row(k, s, now))
             .filter(|r| r.active || r.hidden || r.last_activity >= today)
@@ -627,6 +660,40 @@ impl Model {
                     r.focus_pid = s.lock_pid;
                     r.focus_started = s.lock_started;
                 }
+            }
+            Runtime::Freehand => {
+                let log = s.freehand.as_ref();
+                let info = s.freehand_info.as_ref();
+                let cfg = s.freehand_config.as_ref();
+                let meta = s.freehand_meta.as_ref();
+                let task = s.freehand_task.as_deref();
+                r.label = freehand::label().to_string();
+                r.title = info
+                    .and_then(|i| i.title.clone())
+                    .or(log.and_then(|l| l.first_prompt.clone()))
+                    .or(task.map(|t| util::short(t, 60)))
+                    .unwrap_or_default();
+                r.cwd = info.and_then(|i| i.cwd.clone());
+                if let Some(l) = log {
+                    r.activity = l.activity().map(str::to_string);
+                    r.last_prompt = l.last_prompt.clone();
+                    r.model = l.model.clone();
+                }
+                if r.last_prompt.is_none() {
+                    r.last_prompt = task.map(|t| util::short(t, 200));
+                }
+                if r.model.is_none() {
+                    r.model = cfg.and_then(|c| c.model.clone());
+                }
+                r.effort = cfg.and_then(|c| c.reasoning_effort.clone());
+                if let Some(m) = meta {
+                    r.context = m.last_context_tokens.filter(|&n| n > 0);
+                    r.cost.usd = m.cost_usd.filter(|_| m.cost_known);
+                }
+                r.context_window = self
+                    .config
+                    .context_window(r.model.as_deref(), cfg.and_then(|c| c.context_window));
+                r.resume_command = format!("freehand --resume {}", key.id);
             }
         }
         r.workspace = r.cwd.as_deref().map(util::folder_name).unwrap_or_default();

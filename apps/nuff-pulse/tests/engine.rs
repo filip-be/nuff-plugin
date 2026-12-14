@@ -1,5 +1,6 @@
 //! Engine over temporary roots: initial scan, appended lines, hook merge,
-//! Copilot liveness by `.hold`, and Pulse File housekeeping.
+//! Copilot liveness by `.hold`, FreeHand sessions, and Pulse File
+//! housekeeping.
 
 use nuff_pulse::engine::{Engine, Options};
 use nuff_pulse::model::{Display, Origin, Runtime, SessionKey};
@@ -68,6 +69,7 @@ impl Setup {
             r(RootKind::Claude, "claude"),
             r(RootKind::Copilot, "copilot"),
             r(RootKind::Pulse, "pulse"),
+            r(RootKind::Freehand, "freehand"),
         ]
     }
 
@@ -82,6 +84,10 @@ impl Setup {
 
     fn copilot_dir(&self, id: &str) -> PathBuf {
         self.dir.join("copilot").join("session-state").join(id)
+    }
+
+    fn freehand_dir(&self, id: &str) -> PathBuf {
+        self.dir.join("freehand").join("sessions").join(id)
     }
 }
 
@@ -939,4 +945,296 @@ fn copilot_liveness_by_pid_where_holds_are_hidden() {
     let (live, pid, _) = copilot_liveness(&probe(&w), &dir);
     assert_eq!((live, pid), (Liveness::Live, Some(32)));
     let _ = std::fs::remove_dir_all(&s.dir);
+}
+
+// ---- FreeHand ----
+
+const FH_ID: &str = "20261214-193000-abc123";
+
+fn write_json(p: &Path, v: &serde_json::Value) {
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, serde_json::to_string_pretty(v).unwrap()).unwrap();
+}
+
+fn set_modified(p: &Path, t: f64) {
+    let mut o = std::fs::OpenOptions::new();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_WRITE_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS (folders too)
+        o.access_mode(0x100).custom_flags(0x0200_0000);
+    }
+    #[cfg(not(windows))]
+    o.read(true);
+    o.open(p)
+        .unwrap()
+        .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs_f64(t))
+        .unwrap();
+}
+
+/// A journal record as FreeHand writes it (Python's default separators).
+fn record(ts: f64, turn: u64, kind: &str, extra: serde_json::Value) -> String {
+    let mut v = serde_json::json!({"ts": ts, "turn": turn, "kind": kind});
+    if let (Some(o), Some(e)) = (v.as_object_mut(), extra.as_object()) {
+        o.extend(e.clone());
+    }
+    serde_json::to_string(&v)
+        .unwrap()
+        .replace("\":", "\": ")
+        .replace(",\"", ", \"")
+        + "\n"
+}
+
+struct Fh {
+    dir: PathBuf,
+}
+
+impl Fh {
+    fn new(setup: &Setup, id: &str, interactive: bool) -> Fh {
+        let dir = setup.freehand_dir(id);
+        write_json(
+            &dir.join("session.json"),
+            &serde_json::json!({"id": id, "cwd": "/home/me/shop", "project": "/home/me/shop",
+                "created": "2026-12-14T19:30:00+0000", "interactive": interactive}),
+        );
+        write_json(
+            &dir.join("config.json"),
+            &serde_json::json!({"model": "gpt-6", "reasoning_effort": "high", "context_window": 400000}),
+        );
+        Fh { dir }
+    }
+    fn journal(&self) -> PathBuf {
+        self.dir.join("log").join("journal.jsonl")
+    }
+    fn add(&self, ts: f64, turn: u64, kind: &str, extra: serde_json::Value) {
+        append(&self.journal(), &record(ts, turn, kind, extra));
+    }
+    fn meta(&self, turn: u64, status: &str, mtime: Option<f64>) {
+        let p = self.dir.join(".state").join("meta.json");
+        write_json(
+            &p,
+            &serde_json::json!({"turn": turn, "status": status, "last_context_tokens": 51234,
+                "cost_usd": 0.25 * turn as f64, "cost_known": true}),
+        );
+        if let Some(t) = mtime {
+            set_modified(&p, t);
+        }
+    }
+}
+
+fn fh_row(e: &Engine, id: &str, now: f64) -> nuff_pulse::model::Row {
+    let rows = e.model.rows(now, 0.0);
+    rows.into_iter()
+        .find(|r| r.key.runtime == Runtime::Freehand && r.key.id == id)
+        .expect("FreeHand row")
+}
+
+#[test]
+fn freehand_interactive_session() {
+    let setup = Setup::new("freehand");
+    let fh = Fh::new(&setup, FH_ID, true);
+    std::fs::create_dir_all(fh.dir.join("log")).unwrap();
+    std::fs::write(fh.journal(), "").unwrap();
+    let t0 = nuff_pulse::util::now() - 600.0;
+    let mut e = setup.engine();
+    e.start(t0);
+    // FreeHand made the folder at start; no message yet.
+    assert!(e.model.rows(t0, 0.0).is_empty());
+
+    // The first message, with FreeHand's context block before it. The meta
+    // still says `idle` from before (turn 0): it is old.
+    fh.meta(0, "idle", None);
+    fh.add(
+        t0 + 1.0,
+        0,
+        "user",
+        serde_json::json!({"text": "<context>\n<environment>\ncwd: /home/me/shop\n</environment>\n</context>\n\nFix the cart total\nand add a test", "images": 0}),
+    );
+    // Without change hints (off in tests) the next root scan finds it.
+    let mut now = t0 + 61.0;
+    e.poll(now);
+    let r = fh_row(&e, FH_ID, now);
+    assert_eq!(r.label, "Freehand");
+    assert_eq!(r.state, Display::Working);
+    assert_eq!(r.title, "Fix the cart total");
+    assert_eq!(
+        r.last_prompt.as_deref(),
+        Some("Fix the cart total and add a test")
+    );
+    assert_eq!(r.workspace, "shop");
+    assert_eq!(r.model.as_deref(), Some("gpt-6"));
+    assert_eq!(r.effort.as_deref(), Some("high"));
+    assert_eq!(r.context_window, Some(400_000));
+    assert_eq!(r.resume_command, format!("freehand --resume {FH_ID}"));
+    assert_eq!(
+        (r.cache_expires, r.cache_unknown, r.focus_pid),
+        (None, false, None)
+    );
+
+    // A bash call that never gets a result (rejected arguments) stops being
+    // the activity at the next model call.
+    fh.add(
+        t0 + 3.0,
+        1,
+        "model_call",
+        serde_json::json!({"model": "gpt-6-mini", "input_tokens": 900}),
+    );
+    fh.add(
+        t0 + 3.0,
+        1,
+        "tool_call",
+        serde_json::json!({"tool": "bash", "args": "{\"command\": \"cargo test --all\", \"timeout_s\": -5}"}),
+    );
+    now += 61.0;
+    e.poll(now);
+    let r = fh_row(&e, FH_ID, now);
+    assert_eq!(r.activity.as_deref(), Some("cargo test --all"));
+    assert_eq!(r.model.as_deref(), Some("gpt-6-mini"));
+    fh.meta(1, "running", None);
+    fh.add(
+        t0 + 4.0,
+        2,
+        "model_call",
+        serde_json::json!({"model": "gpt-6-mini"}),
+    );
+    fh.add(
+        t0 + 4.0,
+        2,
+        "assistant",
+        serde_json::json!({"text": "Fixed."}),
+    );
+    now += 61.0;
+    e.poll(now);
+    let r = fh_row(&e, FH_ID, now);
+    assert_eq!((r.state, r.activity.as_deref()), (Display::Working, None));
+
+    // The turn ends: `idle` for the last step. Its file time trails the
+    // journal (another clock); FreeHand's turn counter decides.
+    fh.meta(2, "idle", Some(t0 + 3.5));
+    now += 61.0;
+    e.poll(now);
+    let r = fh_row(&e, FH_ID, now);
+    assert_eq!((r.state, r.alert), (Display::Done, true));
+    // serde_json parses floats to within one ulp.
+    assert!((r.state_since - (t0 + 4.0)).abs() < 1e-6);
+    assert_eq!(r.context, Some(51234));
+    assert_eq!(r.cost.usd, Some(0.5));
+    e.acknowledge(&r.key, now);
+    // A rewrite while idle (`/rewind`, a model switch) raises nothing.
+    fh.meta(2, "idle", None);
+    now += 61.0;
+    e.poll(now);
+    let r = fh_row(&e, FH_ID, now);
+    assert_eq!((r.state, r.alert), (Display::Idle, false));
+
+    // Auto-titling.
+    let mut info: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(fh.dir.join("session.json")).unwrap())
+            .unwrap();
+    info["title"] = "Cart total fix".into();
+    write_json(&fh.dir.join("session.json"), &info);
+
+    // A new message: Working, although the meta still says `idle`.
+    fh.add(
+        now - 5.0,
+        2,
+        "user",
+        serde_json::json!({"text": "Now the tax"}),
+    );
+    now += 61.0;
+    e.poll(now);
+    let r = fh_row(&e, FH_ID, now);
+    assert_eq!(r.state, Display::Working);
+    assert_eq!(r.title, "Cart total fix");
+    assert_eq!(r.last_prompt.as_deref(), Some("Now the tax"));
+
+    // The context fills up.
+    fh.add(now - 2.0, 3, "model_call", serde_json::json!({}));
+    fh.meta(3, "context_full", None);
+    now += 61.0;
+    e.poll(now);
+    let r = fh_row(&e, FH_ID, now);
+    assert_eq!((r.state, r.alert), (Display::Error, true));
+    assert_eq!(r.reason.as_deref(), Some("context_full"));
+    assert_eq!(
+        e.model.sessions[&r.key].live,
+        nuff_pulse::model::Liveness::Unknown
+    );
+}
+
+#[test]
+fn freehand_headless_run() {
+    let setup = Setup::new("freehand-headless");
+    let fh = Fh::new(&setup, FH_ID, false);
+    std::fs::write(
+        fh.dir.join("task.md"),
+        "<context>\n<environment>x</environment>\n</context>\n\nWrite the release notes\nfor 1.4\n",
+    )
+    .unwrap();
+    let t0 = nuff_pulse::util::now() - 600.0;
+    // A headless run journals no message: its first record is a model call.
+    fh.add(t0, 1, "model_call", serde_json::json!({"model": "gpt-6"}));
+    let mut e = setup.engine();
+    e.start(t0 + 1.0);
+    let r = fh_row(&e, FH_ID, t0 + 1.0);
+    assert_eq!(r.state, Display::Working);
+    assert_eq!(r.title, "Write the release notes");
+    assert_eq!(r.last_prompt.as_deref(), Some("Write the release notes"));
+    // Ctrl-C.
+    fh.add(
+        t0 + 2.0,
+        1,
+        "finish",
+        serde_json::json!({"status": "interrupted", "summary": ""}),
+    );
+    fh.meta(1, "interrupted", None);
+    e.poll(t0 + 62.0);
+    let r = fh_row(&e, FH_ID, t0 + 62.0);
+    assert_eq!(
+        (r.state, r.reason.as_deref()),
+        (Display::Done, Some("aborted"))
+    );
+}
+
+#[test]
+fn freehand_deleted_session_disappears_and_old_folders_are_not_read() {
+    for polled in [false, true] {
+        let setup = Setup::new(if polled {
+            "freehand-del-poll"
+        } else {
+            "freehand-del"
+        });
+        let t0 = nuff_pulse::util::now() - 600.0;
+        let fh = Fh::new(&setup, FH_ID, true);
+        fh.add(t0, 0, "user", serde_json::json!({"text": "hello"}));
+        // A session from three days ago, never pruned by FreeHand: its
+        // folder is not looked into.
+        let old = Fh::new(&setup, "20261211-080000-0ld000", true);
+        old.add(t0, 0, "user", serde_json::json!({"text": "old"}));
+        set_modified(&old.dir, t0 - 3.0 * 86400.0);
+        let mut e = setup.engine();
+        if polled {
+            let mut roots = setup.roots();
+            roots.iter_mut().for_each(|r| r.poll = true);
+            e.set_roots(roots, t0);
+        }
+        e.start(t0 + 1.0);
+        let rows = e.model.rows(t0 + 1.0, 0.0);
+        assert_eq!(rows.len(), 1, "polled: {polled}");
+        assert_eq!(rows[0].key.id, FH_ID);
+
+        // Moved to FreeHand's trash.
+        let trash = setup.dir.join("freehand").join("trash").join(FH_ID);
+        std::fs::create_dir_all(trash.parent().unwrap()).unwrap();
+        std::fs::rename(&fh.dir, &trash).unwrap();
+        assert!(e.poll(t0 + 62.0));
+        assert!(e.model.rows(t0 + 62.0, 0.0).is_empty());
+
+        // Restored and used again.
+        std::fs::rename(&trash, &fh.dir).unwrap();
+        fh.add(t0 + 70.0, 1, "user", serde_json::json!({"text": "back"}));
+        e.poll(t0 + 124.0);
+        let r = fh_row(&e, FH_ID, t0 + 124.0);
+        assert_eq!(r.last_prompt.as_deref(), Some("back"));
+    }
 }

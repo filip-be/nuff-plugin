@@ -1,0 +1,2 @@
+{"ts": 1797279133.913, "turn": 0, "kind": "user", "text": "<context><str:168></context>\n\nFail please", "images": 0}
+{"ts": 1797279133.936, "turn": 1, "kind": "turn_end", "status": "error", "summary": "<str:116>"}
