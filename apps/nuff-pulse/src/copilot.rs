@@ -184,8 +184,8 @@ impl CopilotLog {
 
     /// A conversation worth listing: a main-thread message, and either a
     /// main-thread model request or a state other than Idle. Background
-    /// sessions of the GitHub Copilot app (titled `context-engine`) carry
-    /// messages but never make a request, and are started or resumed idle.
+    /// sessions of the GitHub Copilot app carry messages but never make a
+    /// request, and are started or resumed idle.
     pub fn is_conversation(&self) -> bool {
         self.has_conversation
             && (self.has_request || self.sig.as_ref().is_none_or(|s| s.state != State::Idle))
@@ -661,12 +661,16 @@ pub fn label(client_name: Option<&str>, lock: Option<&LockProcess>, wsl: bool) -
     }
     if client.starts_with("github") {
         if let Some(lp) = lock {
-            let exe = lp.exe.as_deref().unwrap_or("").to_ascii_lowercase();
-            let parent = lp.parent_exe.as_deref().unwrap_or("").to_ascii_lowercase();
-            if exe == "copilot-runtime.exe" && parent == "github.exe" {
+            // Compared without `.exe`, so macOS names match too.
+            let stem = |e: Option<&str>| {
+                let e = e.unwrap_or("").to_ascii_lowercase();
+                e.strip_suffix(".exe").map(str::to_string).unwrap_or(e)
+            };
+            let (exe, parent) = (stem(lp.exe.as_deref()), stem(lp.parent_exe.as_deref()));
+            if exe == "copilot-runtime" && parent == "github" {
                 return "Copilot app";
             }
-            if exe == "copilot.exe" {
+            if exe == "copilot" {
                 return "Copilot CLI";
             }
         }

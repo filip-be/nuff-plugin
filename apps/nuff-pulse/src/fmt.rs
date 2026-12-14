@@ -135,25 +135,25 @@ pub fn tooltip(s: &Summary) -> String {
 }
 
 /// Resume command run in the session's folder, for the shell it runs in:
-/// PowerShell for Windows sessions, a POSIX shell for WSL ones. The command
-/// does not run when the folder cannot be entered.
+/// PowerShell for Windows sessions, a POSIX shell for WSL and macOS ones.
+/// The command does not run when the folder cannot be entered.
 pub fn resume(r: &Row) -> String {
     let Some(cwd) = r.cwd.as_deref().filter(|c| !c.is_empty()) else {
         return r.resume_command.clone();
     };
-    match r.key.origin {
-        crate::model::Origin::Windows => {
-            format!(
-                "Set-Location -LiteralPath '{}' -ErrorAction Stop; {}",
-                cwd.replace('\'', "''"),
-                r.resume_command
-            )
-        }
-        crate::model::Origin::Wsl(_) => format!(
+    let posix = !cfg!(windows) || matches!(r.key.origin, crate::model::Origin::Wsl(_));
+    if posix {
+        format!(
             "cd '{}' && {}",
             cwd.replace('\'', "'\\''"),
             r.resume_command
-        ),
+        )
+    } else {
+        format!(
+            "Set-Location -LiteralPath '{}' -ErrorAction Stop; {}",
+            cwd.replace('\'', "''"),
+            r.resume_command
+        )
     }
 }
 
@@ -221,7 +221,7 @@ mod tests {
         let m = Model::default();
         let key = SessionKey {
             runtime: Runtime::Claude,
-            origin: Origin::Windows,
+            origin: Origin::Local,
             id: "abc".into(),
         };
         let mut r = m.row(&key, &Default::default(), 0.0);
@@ -280,10 +280,12 @@ mod tests {
         r.resume_command = "claude --resume abc".into();
         assert_eq!(resume(&r), "claude --resume abc");
         r.cwd = Some("D:\\it's".into());
-        assert_eq!(
-            resume(&r),
+        let local = if cfg!(windows) {
             "Set-Location -LiteralPath 'D:\\it''s' -ErrorAction Stop; claude --resume abc"
-        );
+        } else {
+            "cd 'D:\\it'\\''s' && claude --resume abc"
+        };
+        assert_eq!(resume(&r), local);
         r.label = "Copilot CLI".into();
         r.workspace = "shop".into();
         r.key.origin = Origin::Wsl("Ubuntu".into());

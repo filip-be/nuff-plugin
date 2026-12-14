@@ -1,8 +1,13 @@
 # Changelog
 
-## 1.2.2
+## 1.3.1
 
-- Fixed phantom GitHub Copilot app sessions: the app's idle background sessions (titled `context-engine`), which carry messages but never make a model request, are no longer listed.
+- Fixed phantom GitHub Copilot app sessions: the app's idle background sessions, which carry messages but never make a model request, are no longer listed.
+
+## 1.3.0
+
+- macOS support (11 Big Sur or later, Apple silicon and Intel): `nuff-pulse-<version>-macos-universal.zip` holds `nuff-pulse.app`. The bar floats on every Space (not over full-screen apps), the tray icon is a menu bar icon, the hotkey defaults to **Ctrl+Option+P**, **Open at Login** adds a LaunchAgent, and the settings live in `~/Library/Application Support/nuff-pulse/settings.toml`. Clicking a row brings the app that hosts the session (Terminal, iTerm2, VS Code, the Claude app...) to the front with its most recent window. Liveness comes from the agent's pid (libproc): Claude by the hook's agent pid or the status file's pid, Copilot by the pids of its `inuse.<pid>.hold` and `.lock` files.
+- The hook plugins record the agent's process on macOS too (`host.os` is `macos`), which Pulse uses for liveness and focus.
 
 ## 1.2.1
 

@@ -19,6 +19,8 @@ const VSCODE_ID: &str = "00000000-0000-4000-8000-000000000002";
 struct World {
     alive: HashMap<u32, bool>,
     holds: HashMap<PathBuf, Hold>,
+    /// macOS: a `.hold` shows only that it exists.
+    holds_hidden: bool,
 }
 
 struct FakeProbe(World);
@@ -29,6 +31,9 @@ impl Probe for FakeProbe {
     }
     fn hold(&self, path: &Path) -> Hold {
         *self.0.holds.get(path).unwrap_or(&Hold::Missing)
+    }
+    fn holds_visible(&self) -> bool {
+        !self.0.holds_hidden
     }
     fn exe_and_parent(&self, _pid: u32) -> Option<(String, Option<String>)> {
         Some(("copilot.exe".into(), Some("pwsh.exe".into())))
@@ -56,7 +61,7 @@ impl Setup {
         let r = |kind, sub: &str| Root {
             kind,
             path: self.dir.join(sub),
-            origin: Origin::Windows,
+            origin: Origin::Local,
             poll: false,
         };
         vec![
@@ -116,7 +121,7 @@ fn copy_copilot_fixture(setup: &Setup, name: &str, id: &str, keep_lines: Option<
 fn key(runtime: Runtime, id: &str) -> SessionKey {
     SessionKey {
         runtime,
-        origin: Origin::Windows,
+        origin: Origin::Local,
         id: id.into(),
     }
 }
@@ -146,14 +151,14 @@ fn copilot_startup_is_not_a_conversation() {
 
 #[test]
 fn copilot_background_session_without_a_request_is_not_listed() {
-    // The GitHub Copilot app keeps idle `context-engine` sessions: messages,
+    // The GitHub Copilot app keeps idle background sessions: messages,
     // but no main-thread model request.
     let setup = Setup::new("copilot-background");
     let dir = setup.copilot_dir(VSCODE_ID);
     let events = dir.join("events.jsonl");
     append(
         &dir.join("workspace.yaml"),
-        &format!("id: {VSCODE_ID}\nname: context-engine\n"),
+        &format!("id: {VSCODE_ID}\nname: Background task\n"),
     );
     let now = parse_iso("2025-11-24T16:01:00Z").unwrap();
     for line in [
@@ -178,7 +183,7 @@ fn copilot_background_session_without_a_request_is_not_listed() {
     engine.poll(now + 3.0);
     let rows = engine.model.rows(now + 3.0, 0.0);
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].title, "context-engine");
+    assert_eq!(rows[0].title, "Background task");
 }
 
 #[test]
@@ -367,7 +372,7 @@ fn copilot_valid_log_in_another_root_overrides_leftover_metadata() {
     roots.push(Root {
         kind: RootKind::Copilot,
         path: other,
-        origin: Origin::Windows,
+        origin: Origin::Local,
         poll: false,
     });
     let mut engine = setup.engine();
@@ -745,7 +750,7 @@ fn a_stale_cost_file_in_another_root_does_not_win() {
     roots.push(Root {
         kind: RootKind::Pulse,
         path: setup.dir.join("pulse-old"),
-        origin: Origin::Windows,
+        origin: Origin::Local,
         poll: false,
     });
     let opts = Options {
@@ -835,7 +840,8 @@ fn claude_liveness_by_agent_pid_or_status_pid() {
     use nuff_pulse::model::Liveness;
     use nuff_pulse::pulse::{HookState, parse_line};
     let mut hooks = HookState::default();
-    hooks.apply(&parse_line(r#"{"v":1,"t":1,"runtime":"claude","session_id":"a","host":{"os":"windows","agent_pid":900,"agent_started":1.0}}"#).unwrap());
+    // The hook plugin on this machine writes its system's `host.os`.
+    hooks.apply(&parse_line(&format!(r#"{{"v":1,"t":1,"runtime":"claude","session_id":"a","host":{{"os":"{}","agent_pid":900,"agent_started":1.0}}}}"#, nuff_pulse::util::NATIVE_OS)).unwrap());
     let status = ClaudeStatus::parse(
         r#"{"pid":901,"sessionId":"a","status":"busy","statusUpdatedAt":1000}"#,
     )
@@ -844,6 +850,7 @@ fn claude_liveness_by_agent_pid_or_status_pid() {
         FakeProbe(World {
             alive: alive.iter().copied().collect(),
             holds: HashMap::new(),
+            holds_hidden: false,
         })
     };
     assert_eq!(
@@ -862,7 +869,7 @@ fn claude_liveness_by_agent_pid_or_status_pid() {
         claude_liveness(&probe(&[]), &HookState::default(), None),
         Liveness::Unknown
     );
-    // Linux pids from WSL hook lines are never looked up among Windows processes.
+    // Linux pids from WSL hook lines are never looked up among local processes.
     let mut wsl = HookState::default();
     wsl.apply(&parse_line(r#"{"v":1,"t":1,"runtime":"claude","session_id":"a","host":{"os":"wsl","agent_pid":900}}"#).unwrap());
     assert_eq!(
@@ -933,4 +940,40 @@ fn roots_change_keeps_offsets_and_ends_stopped_wsl_sessions() {
     let s = &e.model.sessions[&wsl];
     assert!(!s.root_gone);
     assert_eq!(s.live, nuff_pulse::model::Liveness::Unknown);
+}
+
+/// macOS shows no held `.hold`: the pids of the `.hold` and `.lock` files
+/// decide, and a folder without either is unknown, not ended.
+#[test]
+fn copilot_liveness_by_pid_where_holds_are_hidden() {
+    use nuff_pulse::engine::copilot_liveness;
+    use nuff_pulse::model::Liveness;
+    let s = Setup::new("mac-liveness");
+    let dir = s.copilot_dir("abc");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut w = World {
+        holds_hidden: true,
+        ..World::default()
+    };
+    let probe = |w: &World| FakeProbe(w.clone());
+    assert_eq!(copilot_liveness(&probe(&w), &dir).0, Liveness::Unknown);
+    // Windows: no `.hold` in an existing folder means the session ended.
+    w.holds_hidden = false;
+    assert_eq!(copilot_liveness(&probe(&w), &dir).0, Liveness::NotLive);
+    w.holds_hidden = true;
+
+    std::fs::write(dir.join("inuse.31.lock"), "").unwrap();
+    assert_eq!(copilot_liveness(&probe(&w), &dir).0, Liveness::NotLive);
+    w.alive.insert(31, true);
+    let (live, pid, _) = copilot_liveness(&probe(&w), &dir);
+    assert_eq!((live, pid), (Liveness::Live, Some(31)));
+
+    w.alive.clear();
+    std::fs::write(dir.join("inuse.32.hold"), "").unwrap();
+    w.holds.insert(dir.join("inuse.32.hold"), Hold::Present);
+    assert_eq!(copilot_liveness(&probe(&w), &dir).0, Liveness::NotLive);
+    w.alive.insert(32, true);
+    let (live, pid, _) = copilot_liveness(&probe(&w), &dir);
+    assert_eq!((live, pid), (Liveness::Live, Some(32)));
+    let _ = std::fs::remove_dir_all(&s.dir);
 }

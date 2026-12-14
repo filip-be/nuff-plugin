@@ -3,6 +3,15 @@
 use serde_json::Value;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// The `host.os` a hook plugin writes on the machine the widget runs on.
+pub const NATIVE_OS: &str = if cfg!(windows) {
+    "windows"
+} else if cfg!(target_os = "macos") {
+    "macos"
+} else {
+    "linux"
+};
+
 /// Current time, Unix seconds.
 pub fn now() -> f64 {
     SystemTime::now()
@@ -93,7 +102,20 @@ pub fn start_of_today(now: f64) -> f64 {
             + st.wMilliseconds as f64 / 1000.0;
         now - since
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    {
+        let t = now.floor() as libc::time_t;
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        if unsafe { libc::localtime_r(&t, &mut tm) }.is_null() {
+            return now - now.rem_euclid(86400.0);
+        }
+        let since = tm.tm_hour as f64 * 3600.0
+            + tm.tm_min as f64 * 60.0
+            + tm.tm_sec as f64
+            + (now - now.floor());
+        now - since
+    }
+    #[cfg(not(any(windows, unix)))]
     {
         now - now.rem_euclid(86400.0)
     }

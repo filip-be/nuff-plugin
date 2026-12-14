@@ -1,4 +1,5 @@
-//! `%APPDATA%\nuff-pulse\settings.toml`: bar position per monitor layout,
+//! `%APPDATA%\nuff-pulse\settings.toml` (macOS: `~/Library/Application
+//! Support/nuff-pulse/settings.toml`): bar position per monitor layout,
 //! hotkey, zoom, extra roots and context window overrides. Unknown or broken
 //! values fall back to defaults; the file is only written by the app.
 
@@ -8,7 +9,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub const DEFAULT_HOTKEY: &str = "Win+Alt+P";
+/// Win+Alt+P on Windows; Ctrl+Option+P on macOS, where Cmd+Option+P is
+/// Finder's path bar.
+pub const DEFAULT_HOTKEY: &str = if cfg!(target_os = "macos") {
+    "Ctrl+Option+P"
+} else {
+    "Win+Alt+P"
+};
 /// Zoom limits: text and windows from half to three times their size.
 pub const ZOOM_MIN: f32 = 0.5;
 pub const ZOOM_MAX: f32 = 3.0;
@@ -90,13 +97,11 @@ impl Settings {
         toml::to_string_pretty(self).unwrap_or_default()
     }
 
-    /// `%APPDATA%\nuff-pulse\settings.toml` (`~/.config/nuff-pulse` elsewhere).
+    /// `%APPDATA%\nuff-pulse\settings.toml`; on macOS
+    /// `~/Library/Application Support/nuff-pulse/settings.toml`;
+    /// `~/.config/nuff-pulse` elsewhere.
     pub fn path() -> Option<PathBuf> {
-        let base = std::env::var_os("APPDATA")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-        Some(base.join("nuff-pulse").join("settings.toml"))
+        Some(config_dir()?.join("settings.toml"))
     }
 
     /// The settings in `path`; defaults when it is missing. A file that
@@ -167,7 +172,7 @@ impl Settings {
                 Some(Root {
                     kind,
                     path: PathBuf::from(r.path.trim()),
-                    origin: Origin::Windows,
+                    origin: Origin::Local,
                     poll: r.poll,
                 })
             })
@@ -183,6 +188,25 @@ impl Settings {
                 .collect(),
         }
     }
+}
+
+/// The widget's own folder: settings, and on macOS its single-instance lock
+/// and socket.
+pub fn config_dir() -> Option<PathBuf> {
+    let home = || {
+        std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    let base = if cfg!(target_os = "macos") {
+        home()?.join("Library").join("Application Support")
+    } else {
+        std::env::var_os("APPDATA")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| home().map(|h| h.join(".config")))?
+    };
+    Some(base.join("nuff-pulse"))
 }
 
 pub fn parse_kind(s: &str) -> Option<RootKind> {
@@ -211,16 +235,18 @@ pub const MOD_CONTROL: u32 = 0x2;
 pub const MOD_SHIFT: u32 = 0x4;
 pub const MOD_WIN: u32 = 0x8;
 
-/// `Win+Alt+P` → (modifiers, virtual-key code). At least one modifier and
-/// exactly one key: a letter, a digit, `F1`–`F24`, `Space` or a few others.
+/// `Win+Alt+P` (`Cmd+Option+P`) → (modifiers, Windows virtual-key code).
+/// At least one modifier and exactly one key: a letter, a digit, `F1`–`F24`,
+/// `Space` or a few others.
 pub fn parse_hotkey(s: &str) -> Option<(u32, u32)> {
     let mut mods = 0;
     let mut key = None;
     for part in s.split('+').map(str::trim) {
         let p = part.to_ascii_lowercase();
         match p.as_str() {
-            "win" | "windows" | "super" | "meta" => mods |= MOD_WIN,
-            "alt" => mods |= MOD_ALT,
+            // On macOS the Win key is Cmd and Alt is Option.
+            "win" | "windows" | "super" | "meta" | "cmd" | "command" | "⌘" => mods |= MOD_WIN,
+            "alt" | "option" | "opt" | "⌥" => mods |= MOD_ALT,
             "ctrl" | "control" => mods |= MOD_CONTROL,
             "shift" => mods |= MOD_SHIFT,
             _ => {
@@ -374,6 +400,11 @@ mod tests {
             Some((MOD_CONTROL | MOD_SHIFT, 0x7B))
         );
         assert_eq!(parse_hotkey("Alt+Space"), Some((MOD_ALT, 0x20)));
+        assert_eq!(
+            parse_hotkey("Cmd+Option+P"),
+            Some((MOD_WIN | MOD_ALT, 0x50))
+        );
+        assert!(parse_hotkey(DEFAULT_HOTKEY).is_some());
         assert_eq!(parse_hotkey("P"), None);
         assert_eq!(parse_hotkey("Win+P+Q"), None);
         assert_eq!(parse_hotkey("Win+F25"), None);

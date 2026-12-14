@@ -96,6 +96,13 @@ class Append(unittest.TestCase):
         self.assertEqual((self.folder / "claude-s4.hooks.jsonl").read_bytes(), b"")
 
 
+def reader():
+    """The process-chain reader `host_info` uses on this system."""
+    if os.name == "nt":
+        return "windows_chain"
+    return "mac_chain" if sys.platform == "darwin" else "linux_chain"
+
+
 class Host(unittest.TestCase):
     def test_agent_chain_skips_launchers(self):
         chain = [(1, "python.exe", 0), (2, "py.exe", 0), (3, "bash.exe", 0), (4, "claude.exe", 0),
@@ -108,18 +115,14 @@ class Host(unittest.TestCase):
     def test_host_info_reports_the_agent(self):
         chain = [(10, "python.exe", 1.0), (11, "pwsh.exe", 1.0), (12, "copilot.exe", 0.5),
                  (13, "WindowsTerminal.exe", 0.25)]
-        reader = "windows_chain" if os.name == "nt" else "linux_chain"
-        with mock.patch.object(core, reader, return_value=chain):
+        with mock.patch.object(core, reader(), return_value=chain):
             host = core.host_info()
-        if sys.platform == "darwin":
-            self.skipTest("no process facts on macOS")
         self.assertEqual(host["pids"], [12, 13])
         self.assertEqual(host["agent_pid"], 12)
         self.assertEqual(host["agent_started"], 0.5)
 
     def test_host_info_survives_errors(self):
-        reader = "windows_chain" if os.name == "nt" else "linux_chain"
-        with mock.patch.object(core, reader, side_effect=OSError):
+        with mock.patch.object(core, reader(), side_effect=OSError):
             host = core.host_info()
         self.assertNotIn("pids", host)
         self.assertIn("os", host)
@@ -135,6 +138,21 @@ class Host(unittest.TestCase):
     def test_windows_chain_is_real(self):
         chain = core.windows_chain()
         self.assertEqual(chain[0][0], os.getpid())
+        starts = [started for _, _, started in chain]
+        self.assertEqual(starts, sorted(starts, reverse=True))
+
+    def test_macos(self):
+        with mock.patch.object(core.os, "name", "posix"), \
+                mock.patch.object(core.sys, "platform", "darwin"), \
+                mock.patch.object(core, "mac_chain", return_value=[(7, "python3.12", 2.0), (8, "claude", 1.0)]):
+            self.assertEqual(core.host_info(),
+                             {"os": "macos", "pids": [8], "agent_pid": 8, "agent_started": 1.0})
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS only")
+    def test_mac_chain_is_real(self):
+        chain = core.mac_chain()
+        self.assertEqual(chain[0][0], os.getpid())
+        self.assertEqual(chain[1][0], os.getppid())
         starts = [started for _, _, started in chain]
         self.assertEqual(starts, sorted(starts, reverse=True))
 
