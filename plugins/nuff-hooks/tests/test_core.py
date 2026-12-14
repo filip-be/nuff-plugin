@@ -581,50 +581,5 @@ class ReadAnywhere(PosixCase):
         self.assertEqual(core.check_write("/mnt/user-data/x", context).kind, "deny")
 
 
-
-class NoTrash(PosixCase):
-    """Adapter switches for agents whose hooks can only allow or deny: no Trash, extra Read Zone roots."""
-
-    def context(self):
-        context = posix_ctx(workspace="/home/user/proj", env={"HOME": "/home/user", "TMPDIR": POSIX_TMPDIR})
-        context.trash = False
-        context.extra_read_roots = ("/home/user/.agent",)
-        context.extra_write_roots = ("/home/user/.agent/sessions/s1",)
-        return context
-
-    def test_removals_are_checked_as_writes(self):
-        cases = {
-            "rm -rf build": "allow",
-            "rm -f a.txt && echo done": "allow",
-            "cd sub && rm x": "allow",
-            "find . -name '*.pyc' -delete": "allow",
-            "find build -exec rm {} +": "allow",
-            "rm -rf /home/user/other": "deny",
-            "rm /etc/hosts": "deny",
-            "find /etc -delete": "deny",
-            "rm -rf /home/user/.slop-trash/x": "deny",
-            "eval x": "deny",
-        }
-        for command, expected in cases.items():
-            with self.subTest(command=command):
-                self.assertEqual(core.check_shell(command, "bash", self.context()).kind, expected)
-
-    def test_zones_and_messages(self):
-        context = self.context()
-        self.assertEqual(core.check_read("/home/user/.agent/skills/x/SKILL.md", context).kind, "allow")
-        self.assertEqual(core.check_write("/home/user/.agent/config.json", context).kind, "deny")
-        self.assertEqual(core.check_write("/home/user/.agent/sessions/s1/transcript.json", context).kind, "allow")
-        decision = core.check_write("/etc/x", context)
-        self.assertNotIn(".slop-trash", decision.reason)
-        self.assertIn("/home/user/.agent/sessions/s1", decision.reason)
-        decision = core.check_read("/etc/x", context)
-        self.assertIn("/home/user/.agent, ", decision.reason)
-
-    def test_trash_on_by_default(self):
-        context = posix_ctx()
-        self.assertTrue(context.trash)
-        self.assertEqual(core.check_shell("rm -rf build", "bash", context).kind, "rewrite")
-
-
 if __name__ == "__main__":
     unittest.main()

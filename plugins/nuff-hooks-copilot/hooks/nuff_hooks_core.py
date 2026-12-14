@@ -1,7 +1,6 @@
 """Checks behind the nuff-hooks plugins, for Windows, Linux and macOS.
 
-This file ships unchanged in plugins/nuff-hooks-cc/hooks, plugins/nuff-hooks-copilot/hooks
-and plugins/nuff-freehand/hooks.
+This file ships unchanged in plugins/nuff-hooks-cc/hooks and plugins/nuff-hooks-copilot/hooks.
 Every copy must stay byte-identical with plugins/nuff-hooks/core (tests/test_sync.py checks it).
 Terms (Workspace, Read Roots, Read Zone, Write Zone, Trash, Removal, Rewrite) are defined
 in the README.md of the plugin this file ships in.
@@ -46,8 +45,6 @@ class Context:
     read_roots: tuple | None = None  # (configured Read Roots, config error), loaded once by read_roots()
     read_anywhere: bool = False  # set by an adapter whose sessions are sandboxed: reads are not checked
     extra_write_roots: tuple = ()  # absolute directories an adapter adds to the Write Zone
-    extra_read_roots: tuple = ()  # absolute directories an adapter adds to the Read Zone
-    trash: bool = True  # False: no Trash; a Removal is checked as a write and runs unchanged
 
 
 @dataclass
@@ -85,12 +82,8 @@ def trash_dir(ctx: Context) -> str:
 
 
 def _write_zone_text(ctx: Context) -> str:
-    extra = "".join(f"{d}, " for d in (*ctx.extra_write_roots, *_trash_roots(ctx)))
-    return f"the Write Zone is the Workspace, {extra}the agent's home dirs and the temp dir"
-
-
-def _trash_roots(ctx: Context) -> tuple:
-    return (trash_dir(ctx),) if ctx.trash else ()
+    extra = "".join(f"{d}, " for d in ctx.extra_write_roots)
+    return f"the Write Zone is the Workspace, {extra}{trash_dir(ctx)}, the agent's home dirs and the temp dir"
 
 
 def _removal_hint(ctx: Context) -> str:
@@ -279,8 +272,7 @@ def read_roots(ctx: Context) -> list[str]:
 
 def _read_zone_text(ctx: Context) -> str:
     roots = read_roots(ctx)
-    extra = (*default_read_roots(), *ctx.extra_read_roots, *roots)
-    text = "the Read Zone is the Workspace, " + "".join(f"{root}, " for root in extra)
+    text = "the Read Zone is the Workspace, " + "".join(f"{root}, " for root in (*default_read_roots(), *roots))
     text += "the agent's home dirs and the temp dir"
     error = ctx.read_roots[1]
     return f"{text}; {error}" if error else f"{text}; more roots can be added to readRoots in {config_path(ctx)}"
@@ -289,12 +281,12 @@ def _read_zone_text(ctx: Context) -> str:
 def in_read_zone(path: str, ctx: Context) -> bool:
     if ctx.read_anywhere:
         return True
-    roots = (ctx.workspace, *default_read_roots(), *ctx.extra_read_roots, *read_roots(ctx), *_agent_and_temp(ctx))
+    roots = (ctx.workspace, *default_read_roots(), *read_roots(ctx), *_agent_and_temp(ctx))
     return any(_under(path, root) for root in roots)
 
 
 def in_write_zone(path: str, ctx: Context) -> bool:
-    roots = (ctx.workspace, *ctx.extra_write_roots, *_trash_roots(ctx), *_agent_and_temp(ctx))
+    roots = (ctx.workspace, *ctx.extra_write_roots, trash_dir(ctx), *_agent_and_temp(ctx))
     return any(_under(path, root) for root in roots)
 
 
@@ -908,17 +900,12 @@ def _check_segment(segment: Segment, shell: str, ctx: Context, cwd: str, depth: 
             if inner_found.removal or inner_found.nested_removal:
                 found.nested_removal = True
             return [cwd]
-    if name in REMOVALS and not ctx.trash:
-        parsed = _parse_args(name, args, shell)
-        for token in parsed.positionals + parsed.paths:
-            _require_write(token, ctx, cwd, shell)
-        return [cwd]
     if name in REMOVALS:
         if found.removal:
             found.nested_removal = True  # two removals: not a standalone one
         found.removal, found.removal_cwd = segment, cwd
         return [cwd]
-    if ctx.trash and name == "robocopy" and any(arg.lower() in ("/mir", "/purge", "/mov", "/move") for arg in args):
+    if name == "robocopy" and any(arg.lower() in ("/mir", "/purge", "/mov", "/move") for arg in args):
         raise _Deny(f"robocopy flags that delete files are not allowed; {_removal_hint(ctx)}")
     if name == "find":
         return _check_find(args, ctx, cwd, shell, found)
@@ -978,15 +965,6 @@ def _check_find(args: list[str], ctx: Context, cwd: str, shell: str, found: _Fou
         _require_read(args[i], ctx, cwd, shell)
         i += 1
     expression = args[i:]
-    if not ctx.trash:
-        deletes = "-delete" in expression or any(
-            token in ("-exec", "-execdir", "-ok", "-okdir") and j + 1 < len(expression) and _name(expression[j + 1]) in REMOVALS
-            for j, token in enumerate(expression)
-        )
-        if deletes:
-            for root in args[:i] or ["."]:
-                _require_write(root, ctx, cwd, shell)
-        return [cwd]
     if "-delete" in expression:
         raise _Deny(f"`find -delete` is not allowed; {_removal_hint(ctx)}")
     for j, token in enumerate(expression):
@@ -1122,7 +1100,7 @@ def _rewrite(segment: Segment, shell: str, ctx: Context, cwd: str) -> Decision:
 
 
 def check_shell(command: str, shell: str, ctx: Context) -> Decision:
-    """Check a bash or PowerShell tool command; Removals come back as a Rewrite (with ctx.trash)."""
+    """Check a bash or PowerShell tool command; Removals come back as a Rewrite."""
     ctx = replace(ctx, loop_vars={})
     try:
         segments, found = _check_command(command, shell, ctx, ctx.cwd, depth=0)
