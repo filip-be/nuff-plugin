@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0
 
 - [FreeHand](https://github.com/microsoft/FreeHand) sessions are listed, from `~/.freehand/sessions/` (`FREEHAND_HOME` is honoured) and, on Windows, from `~/.freehand` in running WSL distros. No plugin is needed: the session's journal gives Working, the running command, the prompts and the model, and `meta.json` the end of each turn (Done, or Error for `context_full`, `error`, `stopped_max_cost` and the other stops), the context size and the cost. The title is FreeHand's own (auto-titling or `/rename`), else the first prompt, else the first line of a headless run's task. FreeHand sessions have no liveness or Focus (they leave the bar 2 h after their last activity) and no cache countdown. Sessions moved to FreeHand's trash or deleted disappear. Only session folders changed since the start of the day are looked into. Extra roots take the kind `freehand`.
 
