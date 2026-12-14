@@ -390,7 +390,9 @@ mod tests {
         // No message in the journal: the model call makes it a conversation.
         assert!(f.log.has_conversation);
         assert_eq!(f.log.first_prompt, None);
-        assert_eq!(f.task.as_deref(), Some("Write the release notes\nfor 1.4"));
+        // By lines: a Windows checkout may give task.md CRLF line ends.
+        let task: Vec<&str> = f.task.as_deref().unwrap().lines().collect();
+        assert_eq!(task, ["Write the release notes", "for 1.4"]);
         assert_eq!(state(&f), (Some(State::Done), Some(State::Idle)));
     }
 
