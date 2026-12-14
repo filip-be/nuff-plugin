@@ -36,6 +36,8 @@ Run `copilot --version`. If it fails, or any Reviewer call below fails (non-zero
 - **Host subagent** — run the Reviewer as a subagent of your own host (see [Host subagent Reviewer](#host-subagent-reviewer)).
 - **Skip** — skip the adversarial review.
 
+If you have no built-in tool for asking questions, end your turn with the error and the choices as one numbered question: a bold short header, lettered options with a short description each, the recommended option first marked "(Recommended)", a last option "Something else: write it", and a closing line `Answer like: 1a, or 1: <your own text>`. Then wait for the reply. Ending a turn to ask is expected and does not end the task.
+
 Never switch engines and never skip without the user's choice. Once the user picks the host subagent, use it for every later review in this session without checking Copilot or asking again.
 
 ## 3. Write the Review brief
