@@ -83,3 +83,19 @@ A short opener of one to three sentences says what the change is for. Below it, 
 | implement-plan | Implement the plan defined in `.agents/PLAN.md` (e.g. one written by grill-me). | No |
 
 Skills that are not auto-discovered run only when you invoke them, e.g. `/grill-me`.
+
+## FreeHand
+
+[FreeHand](https://github.com/microsoft/FreeHand) has no plugins, so install the skills by cloning this repository and linking each skill folder into `~/.freehand/skills/` (macOS, Linux, WSL). A `git pull` in the clone then keeps them up to date.
+
+```bash
+git clone https://github.com/filip-be/nuff-plugin.git ~/src/nuff-plugin
+mkdir -p ~/.freehand/skills
+for d in ~/src/nuff-plugin/plugins/nuff-skills/skills/*/; do ln -sfn "${d%/}" ~/.freehand/skills/; done
+```
+
+The workflow is the same: `/grill-me`, `/clear`, `/implement-plan`.
+
+FreeHand has no tool for asking questions. Instead, the agent ends its turn with numbered questions and lettered options, and you answer like `1a 2b`, or `2: your own text`.
+
+Plan and code reviews run the reviewer through GitHub Copilot CLI, so Copilot CLI must be installed and signed in where FreeHand runs.
