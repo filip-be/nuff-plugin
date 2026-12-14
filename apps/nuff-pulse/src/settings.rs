@@ -213,6 +213,7 @@ pub fn parse_kind(s: &str) -> Option<RootKind> {
     match s.trim().to_ascii_lowercase().as_str() {
         "claude" => Some(RootKind::Claude),
         "copilot" => Some(RootKind::Copilot),
+        "freehand" => Some(RootKind::Freehand),
         "pulse" | "nuff-pulse" => Some(RootKind::Pulse),
         _ => None,
     }
@@ -379,11 +380,20 @@ mod tests {
             path: "".into(),
             poll: false,
         });
+        s.extra_roots.push(ExtraRoot {
+            kind: "FreeHand".into(),
+            path: "D:\\z\\.freehand".into(),
+            poll: true,
+        });
         let r = s.roots();
-        assert_eq!(r.len(), 1);
+        assert_eq!(r.len(), 2);
         assert_eq!(
             (r[0].kind, r[0].path.clone()),
             (RootKind::Claude, PathBuf::from("D:\\x\\.claude"))
+        );
+        assert_eq!(
+            (r[1].kind, r[1].path.clone(), r[1].poll),
+            (RootKind::Freehand, PathBuf::from("D:\\z\\.freehand"), true)
         );
         s.context_windows.insert("gpt".into(), 5);
         assert_eq!(s.config().context_window(Some("gpt-6"), None), Some(5));

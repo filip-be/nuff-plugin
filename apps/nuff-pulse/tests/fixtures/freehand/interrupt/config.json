@@ -1,0 +1,30 @@
+{
+ "provider": "openai-responses",
+ "model": "fake",
+ "reasoning_effort": "high",
+ "workdir": "/home/me/work",
+ "auth": "none",
+ "api_key_env": null,
+ "retry_budget_s": 0,
+ "api_base": "<str:22>",
+ "max_turns": null,
+ "reasoning_summary": "auto",
+ "progress_updates": true,
+ "gateway": null,
+ "connection_id": "current",
+ "model_defaults": {
+  "reasoning_effort": "high",
+  "context_window": 400000,
+  "max_output_tokens": null,
+  "image_max_bytes": null,
+  "request_extra": null,
+  "service_tier": null
+ },
+ "context_window": 400000,
+ "pricing_per_token": {
+  "input": 1e-05,
+  "cached_input": 1e-06,
+  "output": 5e-05
+ },
+ "project_instructions": false
+}

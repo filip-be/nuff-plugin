@@ -1,0 +1,6 @@
+{"ts": 1797279133.959, "turn": 1, "kind": "model_call", "request": 1, "model": "fake", "request_model": "fake", "status": "completed", "input_tokens": 1000, "cached_tokens": 900, "cache_write_tokens": 0, "output_tokens": 50, "reasoning_tokens": 20, "cost_usd": 0.0044, "latency_s": 0.0, "incomplete": null}
+{"ts": 1797279133.96, "turn": 1, "kind": "tool_call", "tool": "bash", "args": "{\"command\": \"git log --oneline -5\"}"}
+{"ts": 1797279133.976, "turn": 1, "kind": "tool_result", "tool": "bash", "exit_code": 128, "killed": false, "duration_s": 0.0, "chars": 69, "output": "<str:77>"}
+{"ts": 1797279133.986, "turn": 2, "kind": "model_call", "request": 2, "model": "fake", "request_model": "fake", "status": "completed", "input_tokens": 1001, "cached_tokens": 900, "cache_write_tokens": 0, "output_tokens": 50, "reasoning_tokens": 20, "cost_usd": 0.00441, "latency_s": 0.0, "incomplete": null}
+{"ts": 1797279133.986, "turn": 2, "kind": "assistant", "text": "<str:14>"}
+{"ts": 1797279133.987, "turn": 2, "kind": "finish", "status": "done", "summary": "<str:14>"}

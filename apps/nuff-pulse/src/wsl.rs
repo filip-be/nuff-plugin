@@ -1,5 +1,5 @@
-//! WSL roots: each running distro's `~/.claude`, `~/.copilot` and
-//! `~/.nuff-pulse`, reached through `\\wsl.localhost\<distro>\…` and polled.
+//! WSL roots: each running distro's `~/.claude`, `~/.copilot`, `~/.freehand`
+//! and `~/.nuff-pulse`, reached through `\\wsl.localhost\<distro>\…` and polled.
 //! Only running distros are touched, so the widget never starts one.
 
 use crate::model::Origin;
@@ -45,8 +45,9 @@ pub fn distro_root(distro: &str) -> PathBuf {
 }
 
 /// Polled roots under `fs_root` (a distro's `/`): for `/root` and each
-/// `/home/<user>`, the `.claude`, `.copilot` and `.nuff-pulse` folders that
-/// exist.
+/// `/home/<user>`, the `.claude`, `.copilot`, `.freehand` and `.nuff-pulse`
+/// folders that exist (`FREEHAND_HOME` and the like set inside a distro are
+/// not seen).
 pub fn roots_in(fs_root: &Path, distro: &str) -> Vec<Root> {
     let mut homes = vec![fs_root.join("root")];
     let mut users: Vec<PathBuf> = std::fs::read_dir(fs_root.join("home"))
@@ -62,6 +63,7 @@ pub fn roots_in(fs_root: &Path, distro: &str) -> Vec<Root> {
         for (kind, name) in [
             (RootKind::Claude, ".claude"),
             (RootKind::Copilot, ".copilot"),
+            (RootKind::Freehand, ".freehand"),
             (RootKind::Pulse, ".nuff-pulse"),
         ] {
             let path = home.join(name);
@@ -189,6 +191,7 @@ mod tests {
         std::fs::create_dir_all(fs.join("home/me/.claude")).unwrap();
         std::fs::create_dir_all(fs.join("home/me/.nuff-pulse")).unwrap();
         std::fs::create_dir_all(fs.join("root/.copilot")).unwrap();
+        std::fs::create_dir_all(fs.join("home/me/.freehand")).unwrap();
         std::fs::create_dir_all(fs.join("home/other")).unwrap();
         let roots = roots_in(&fs, "Ubuntu");
         let got: Vec<(RootKind, PathBuf)> =
@@ -198,6 +201,7 @@ mod tests {
             vec![
                 (RootKind::Copilot, fs.join("root/.copilot")),
                 (RootKind::Claude, fs.join("home/me/.claude")),
+                (RootKind::Freehand, fs.join("home/me/.freehand")),
                 (RootKind::Pulse, fs.join("home/me/.nuff-pulse")),
             ]
         );

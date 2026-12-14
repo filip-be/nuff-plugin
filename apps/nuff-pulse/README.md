@@ -1,8 +1,8 @@
 # <img src="docs/icon.png" alt="" width="32" align="top"> nuff-pulse
 
-A small Windows and macOS widget that lists your active local agent sessions from Claude Code and GitHub Copilot, with their state (Working, Needs you, Done, Error), context size and prompt-cache countdown.
+A small Windows and macOS widget that lists your active local agent sessions from Claude Code, GitHub Copilot and [FreeHand](https://github.com/microsoft/FreeHand), with their state (Working, Needs you, Done, Error), context size and prompt-cache countdown.
 
-Windows 10 or 11 (x64), and macOS 11 or later (Apple silicon or Intel). On Windows, Claude Code and Copilot CLI sessions inside WSL are listed too.
+Windows 10 or 11 (x64), and macOS 11 or later (Apple silicon or Intel). On Windows, Claude Code, Copilot CLI and FreeHand sessions inside WSL are listed too (FreeHand runs on Windows only in WSL).
 
 The floating bar, collapsed to a pill and expanded to the session list:
 
@@ -27,9 +27,11 @@ The app window, with every session of the day and the selected one's details:
 
    For agents inside WSL, install the plugin in the agent that runs in the distro.
 
+   FreeHand needs no plugin: its session files say all the widget reads.
+
 The exe is not code-signed, so SmartScreen may warn the first time; **More info → Run anyway** starts it.
 
-To update, quit the widget from the tray menu and replace `nuff-pulse.exe`. To uninstall, untick Start with Windows, quit, and delete the folder, `%APPDATA%\nuff-pulse` (settings) and `%USERPROFILE%\.nuff-pulse` (hook files).
+To update, quit the widget from the tray menu and replace `nuff-pulse.exe`. To uninstall, untick Start with Windows, quit, and delete the folder, `%APPDATA%\nuff-pulse` (settings) and `%USERPROFILE%\.nuff-pulse` (hook files). The widget never writes to `~/.claude`, `~/.copilot` or `~/.freehand`.
 
 ### macOS
 
@@ -55,9 +57,9 @@ What differs on macOS:
 - **Zoom**: hold **Ctrl** and turn the mouse wheel over the bar or the app window to make text and windows bigger or smaller (10 % per notch, 50–300 %); **Ctrl+0** resets it. Both windows share one zoom, kept in the settings file as `zoom`. A bar in the right half of its monitor grows to the left.
 - **Click a row** to clear its alert and bring its window to the front: Windows Terminal, VS Code (the window whose title has the workspace folder), the GitHub Copilot app or the Claude app. Any other host is left alone rather than focusing a wrong window. WSL sessions are matched by window title.
 - **Tray icon**: a badge with the number of alerts, blinking while a session needs you. Left click shows or hides the bar; the menu has Show bar, Open app, Settings, Start with Windows and Quit.
-- **App window** (`app` on the bar, or the tray): today's sessions with state, title, runtime, context, cache, model and cost, and a detail pane (workspace, branch, model, context meter, cache expiry, subagents, permission mode, last prompt, recent state changes, Focus window, Copy resume command, Hide from bar / Show on bar). Hidden sessions are marked “(hidden)”. Cost is in dollars: for Claude the list-price total Claude Code keeps (notional on a subscription), live while the session runs when `nuff-pulse-cc` writes its Cost File, else as Claude Code saved it when the session last exited; for Copilot the GitHub AI credits used at $0.01 each, updated as requests are recorded, including subagents. If live Copilot accounting is incomplete, Pulse shows the last reported total, if available.
-- **Settings** (`%APPDATA%\nuff-pulse\settings.toml`, on macOS `~/Library/Application Support/nuff-pulse/settings.toml`, edited in the app window): hotkey, cost on the bar (on by default; `bar_cost`), zoom, extra roots (folders read besides the defaults, optionally polled), context window per model-name prefix. Start with Windows adds or removes an `HKCU\…\Run` entry; it is off by default.
-- **WSL**: the `~/.claude`, `~/.copilot` and `~/.nuff-pulse` folders of each *running* distro are read through `\\wsl.localhost\<distro>\` and polled every 5 s; the list of running distros is refreshed every 30 s. Stopped distros are never started.
+- **App window** (`app` on the bar, or the tray): today's sessions with state, title, runtime, context, cache, model and cost, and a detail pane (workspace, branch, model, context meter, cache expiry, subagents, permission mode, last prompt, recent state changes, Focus window, Copy resume command, Hide from bar / Show on bar). Hidden sessions are marked “(hidden)”. Cost is in dollars: for Claude the list-price total Claude Code keeps (notional on a subscription), live while the session runs when `nuff-pulse-cc` writes its Cost File, else as Claude Code saved it when the session last exited; for Copilot the GitHub AI credits used at $0.01 each, updated as requests are recorded, including subagents. If live Copilot accounting is incomplete, Pulse shows the last reported total, if available. For FreeHand the running total FreeHand keeps, when it knows the model's prices.
+- **Settings** (`%APPDATA%\nuff-pulse\settings.toml`, on macOS `~/Library/Application Support/nuff-pulse/settings.toml`, edited in the app window): hotkey, cost on the bar (on by default; `bar_cost`), zoom, extra roots (folders read besides the defaults, optionally polled; kind `claude`, `copilot`, `freehand` or `pulse`), context window per model-name prefix. Start with Windows adds or removes an `HKCU\…\Run` entry; it is off by default.
+- **WSL**: the `~/.claude`, `~/.copilot`, `~/.freehand` and `~/.nuff-pulse` folders of each *running* distro are read through `\\wsl.localhost\<distro>\` and polled every 5 s; the list of running distros is refreshed every 30 s. Stopped distros are never started.
 
 Only one widget runs per Windows session; starting it again shows the bar.
 
@@ -77,21 +79,24 @@ cargo run --release -- --watch
 | ------ | ----- |
 | Claude Code | `~/.claude/projects/<enc-cwd>/<id>.jsonl` (transcripts), `~/.claude/sessions/<pid>.json` (status) — `CLAUDE_CONFIG_DIR` is honoured |
 | GitHub Copilot (CLI, app, VS Code Agent Host) | `~/.copilot/session-state/<id>/events.jsonl`, `workspace.yaml`, `inuse.<pid>.hold` — `COPILOT_HOME` is honoured |
+| FreeHand | `~/.freehand/sessions/<id>/session.json`, `config.json`, `task.md` (headless runs), `.state/meta.json` and `log/journal.jsonl` — `FREEHAND_HOME` is honoured. Only session folders changed since the start of the day (or in the last 2 h) are looked into; command outputs and `transcript.json` are not read |
 | Hook plugins | `~/.nuff-pulse/sessions/<runtime>-<id>.hooks.jsonl`, written by the `nuff-pulse-cc` and `nuff-pulse-copilot` plugins, and `claude-<id>.cost.json`, written by `nuff-pulse-cc`; the plugins document the formats |
 
 The widget works without the hook plugins, with less precise state: Done is then inferred from the log and its alert waits 3 s for further activity.
 
 Copilot startup-only logs are not listed until a main-thread message arrives. When a host deletes a previously read event log (for example, after a temporary title-generation request), its cached row disappears from both windows; hook files cannot keep that deleted session on the list. A recreated event log is read again.
 
+A FreeHand session is listed from its first message (a headless `freehand -p` run: from its first model call). Its state is exact without a plugin: the journal says Working, the running command, a stopped turn (Done) and errors, and `meta.json` says when a turn ended (`idle` after Working is Done; `context_full`, `error`, `stopped_max_cost` and the other stops are Error). FreeHand's turn counter, not file times, tells whether `meta.json` is newer than the last message. FreeHand leaves no process facts on disk, so a FreeHand session leaves the bar 2 hours after its last activity, has no Focus window and no cache countdown. A session moved to FreeHand's trash or deleted disappears from both windows.
+
 Where the figures come from:
 
-| Figure | Claude Code | GitHub Copilot |
-| ------ | ----------- | -------------- |
-| Context size | the last main-thread response's `usage` in the transcript: `input_tokens` + `cache_read_input_tokens` + `cache_creation_input_tokens` | the last main-thread `session.usage_record`'s `usage.inputTokens` in `events.jsonl` |
-| Context window | the settings' entry for the longest matching model-name prefix; else 1M when the model name has `[1m]`; else unknown | the settings' entry; else `usage.maxPromptTokens` from the same record |
-| Cost | the Cost File while the session runs; else the transcript's `cost-state` record (`totalCostUSD`), saved when Claude Code exits | `session.usage_record` `copilotUsage.totalNanoAiu`, subagents included, reconciled with `session.usage_checkpoint` and `session.shutdown` |
-| Cache countdown | the last response's time plus the TTL of the last cache write: 1 h or 5 min, by its `cache_creation` breakdown (`ephemeral_1h_input_tokens`, `ephemeral_5m_input_tokens`); `unknown` until a response states one | `cacheExpiresAt` of the last `session.usage_record` or the newer `session.usage_checkpoint`; else the last request's time plus the checkpoint's `cacheTtlSeconds`; else `unknown` |
-| Workspace | the transcript's `cwd`, else the hook file's, else the status file's | `events.jsonl`'s `cwd`, else `workspace.yaml`'s, else the hook file's |
+| Figure | Claude Code | GitHub Copilot | FreeHand |
+| ------ | ----------- | -------------- | -------- |
+| Context size | the last main-thread response's `usage` in the transcript: `input_tokens` + `cache_read_input_tokens` + `cache_creation_input_tokens` | the last main-thread `session.usage_record`'s `usage.inputTokens` in `events.jsonl` | `meta.json` `last_context_tokens` (the input tokens of the last request) |
+| Context window | the settings' entry for the longest matching model-name prefix; else 1M when the model name has `[1m]`; else unknown | the settings' entry; else `usage.maxPromptTokens` from the same record | the settings' entry; else `config.json` `context_window` |
+| Cost | the Cost File while the session runs; else the transcript's `cost-state` record (`totalCostUSD`), saved when Claude Code exits | `session.usage_record` `copilotUsage.totalNanoAiu`, subagents included, reconciled with `session.usage_checkpoint` and `session.shutdown` | `meta.json` `cost_usd`, when `cost_known` |
+| Cache countdown | the last response's time plus the TTL of the last cache write: 1 h or 5 min, by its `cache_creation` breakdown (`ephemeral_1h_input_tokens`, `ephemeral_5m_input_tokens`); `unknown` until a response states one | `cacheExpiresAt` of the last `session.usage_record` or the newer `session.usage_checkpoint`; else the last request's time plus the checkpoint's `cacheTtlSeconds`; else `unknown` | not shown: FreeHand records no cache lifetime |
+| Workspace | the transcript's `cwd`, else the hook file's, else the status file's | `events.jsonl`'s `cwd`, else `workspace.yaml`'s, else the hook file's | `session.json` `cwd` |
 
 Context turns amber at 60 % of the window or 250k tokens, red at 80 % or 350k; with the window unknown, only the token counts apply. The cache turns amber with 15 min left, red when cold. An unknown cache shows as `unknown` in the app window and `?` on the bar.
 
@@ -123,7 +128,7 @@ cargo clippy --all-targets -- -D warnings
 
 The icon is drawn in code (`src/icon.rs`): the tray and the windows draw it at run time, and `build.rs` embeds it in the exe for Explorer, the taskbar and Task Manager (MSVC builds only; it writes a compiled resource file, so no resource compiler is needed). `docs/icon.png` is its 128 px render.
 
-Test fixtures in `tests/fixtures/` are sanitized real sessions: `tools/probe.py --fixtures` (Claude) and `tools/fixtures_copilot.py` (Copilot) write them with text replaced by `<str:N>`, ids remapped and times shifted.
+Test fixtures in `tests/fixtures/` are sanitized real sessions: `tools/probe.py --fixtures` (Claude) and `tools/fixtures_copilot.py` (Copilot) write them with text replaced by `<str:N>`, ids remapped and times shifted. `tools/fixtures_freehand.py <FreeHand checkout>` runs FreeHand against its own test fake of the model service (Linux or macOS) and writes `tests/fixtures/freehand/` with free text replaced by `<str:N>`.
 
 ```powershell
 pwsh tools/measure.ps1 -Idle
