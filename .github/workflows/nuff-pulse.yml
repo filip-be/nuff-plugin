@@ -1,7 +1,9 @@
 # nuff-pulse: the widget (apps/nuff-pulse) and its hook plugins
 # (plugins/nuff-pulse-cc, plugins/nuff-pulse-copilot, shared source in
-# plugins/nuff-pulse). A tag apps/nuff-pulse/v<version> builds the widget and
-# publishes it as a GitHub release.
+# plugins/nuff-pulse). A tag apps/nuff-pulse/v<version> builds the widget for
+# Windows and macOS and publishes both as a GitHub release. Every run uploads
+# the builds as workflow artifacts (nuff-pulse-exe, nuff-pulse-macos), so a
+# pull request's widget can be tried before it is merged.
 name: nuff-pulse
 
 on:
@@ -38,9 +40,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The hooks run on Windows and, through Copilot CLI and Claude Code in
-        # WSL, on Linux.
-        os: [windows-latest, ubuntu-latest]
+        # The hooks run on Windows, macOS and, through Copilot CLI and Claude
+        # Code in WSL, on Linux.
+        os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -84,10 +86,43 @@ jobs:
           path: apps/nuff-pulse/target/release/nuff-pulse.exe
           retention-days: 14
 
+  widget-macos:
+    name: Widget macOS (test, clippy, app bundle)
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: apps/nuff-pulse
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/nuff-pulse
+      - name: Test
+        run: cargo test --locked
+      - name: Clippy (Apple silicon and Intel)
+        run: |
+          cargo clippy --locked --all-targets --target aarch64-apple-darwin -- -D warnings
+          cargo clippy --locked --all-targets --target x86_64-apple-darwin -- -D warnings
+      - name: Build the app bundle (universal, ad-hoc signed)
+        run: macos/bundle.sh
+      # The zip made by ditto keeps the bundle's permissions and signature,
+      # which an artifact's own zip would lose.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nuff-pulse-macos
+          path: |
+            apps/nuff-pulse/dist/*.zip
+            apps/nuff-pulse/dist/*.zip.sha256
+          retention-days: 14
+
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/apps/nuff-pulse/v')
-    needs: [hooks, widget]
+    needs: [hooks, widget, widget-macos]
     runs-on: windows-latest
     permissions:
       contents: write
@@ -97,6 +132,10 @@ jobs:
         with:
           name: nuff-pulse-exe
           path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: nuff-pulse-macos
+          path: dist-macos
       - name: Package and publish
         shell: pwsh
         env:
@@ -121,4 +160,6 @@ jobs:
           Compress-Archive -Path dist/* -DestinationPath $zip
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
           "$hash  $zip" | Set-Content "$zip.sha256"
-          gh release create $env:TAG $zip "$zip.sha256" --title "nuff-pulse $version" --notes-file notes.md
+          $mac = "dist-macos/nuff-pulse-$version-macos-universal.zip"
+          if (-not (Test-Path $mac)) { throw "The macOS build has no $mac" }
+          gh release create $env:TAG $zip "$zip.sha256" $mac "$mac.sha256" --title "nuff-pulse $version" --notes-file notes.md

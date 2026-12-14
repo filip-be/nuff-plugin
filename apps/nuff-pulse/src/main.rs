@@ -10,7 +10,7 @@
 // No console window for the widget in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod ui;
 
 use nuff_pulse::engine::{Engine, Options};
@@ -117,7 +117,7 @@ fn main() {
     let watch = match args.first().map(String::as_str) {
         Some("--dump") => false,
         Some("--watch") => true,
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         None | Some("--app") => {
             if let Err(e) = ui::run(args.first().is_some_and(|a| a == "--app")) {
                 eprintln!("nuff-pulse: {e}");
