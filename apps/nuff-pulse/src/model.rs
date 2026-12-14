@@ -109,6 +109,8 @@ pub struct Session {
     /// None of the session's files is read any more (its root was removed
     /// or its WSL distro stopped).
     pub root_gone: bool,
+    /// A previously read Copilot event log was deleted by its host.
+    pub copilot_log_missing: bool,
 }
 
 impl Session {
@@ -442,6 +444,9 @@ impl Model {
             // A status file alone (a Claude process with no transcript or
             // hook line yet) is not activity.
             .filter(|(_, s)| s.claude.is_some() || s.copilot.is_some() || s.hooks.last_t.is_some())
+            .filter(|(_, s)| {
+                !s.copilot_log_missing && s.copilot.as_ref().is_none_or(|l| l.has_conversation)
+            })
             .map(|(k, s)| self.row(k, s, now))
             .filter(|r| r.active || r.hidden || r.last_activity >= today)
             .collect();
