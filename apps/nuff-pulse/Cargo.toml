@@ -54,7 +54,7 @@ notify = { version = "9", default-features = false, features = ["macos_fsevent"]
 # The menu bar icon and its menu, and the global hotkey (Carbon hot keys,
 # no Accessibility permission needed).
 tray-icon = { version = "0.21", default-features = false }
-global-hotkey = "0.7"
+global-hotkey = "0.11"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSGeometry", "NSString", "NSThread"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSResponder", "NSRunningApplication", "NSScreen", "NSView", "NSWindow", "NSGraphics"] }
