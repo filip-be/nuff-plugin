@@ -336,7 +336,7 @@ fn setup(inner: Arc<Mutex<Inner>>, emit: Emit) {
     };
     {
         let emit = emit.clone();
-        MenuEvent::set_event_handler(Some(move |e: MenuEvent| match e.id.0.as_str() {
+        MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| match e.id.0.as_str() {
             CMD_SHOW_BAR => emit(ShellEvent::ToggleBar),
             CMD_OPEN_APP => emit(ShellEvent::OpenApp),
             CMD_SETTINGS | CMD_UPDATE => emit(ShellEvent::OpenSettings),
@@ -352,7 +352,7 @@ fn setup(inner: Arc<Mutex<Inner>>, emit: Emit) {
             }
             CMD_QUIT => emit(ShellEvent::Quit),
             _ => {}
-        }));
+        })));
     }
     {
         let emit = emit.clone();
@@ -389,7 +389,7 @@ pub fn to_hotkey((mods, vk): (u32, u32)) -> Option<HotKey> {
     use crate::settings::{MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN};
     let mut m = Modifiers::empty();
     for (flag, modifier) in [
-        (MOD_WIN, Modifiers::SUPER),
+        (MOD_WIN, Modifiers::META),
         (MOD_ALT, Modifiers::ALT),
         (MOD_CONTROL, Modifiers::CONTROL),
         (MOD_SHIFT, Modifiers::SHIFT),
@@ -522,7 +522,7 @@ mod tests {
         let h = to_hotkey(parse_hotkey("Cmd+Shift+F12").unwrap()).unwrap();
         assert_eq!(
             h,
-            HotKey::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::F12)
+            HotKey::new(Some(Modifiers::META | Modifiers::SHIFT), Code::F12)
         );
         assert!(to_hotkey(parse_hotkey("Cmd+7").unwrap()).is_some());
         assert!(to_hotkey(parse_hotkey("Cmd+F24").unwrap()).is_none());
