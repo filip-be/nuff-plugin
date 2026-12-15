@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.5.0
 
+- Includes the changes of 1.4.0 below (FreeHand sessions), which was not released on its own.
 - The running version is shown right of the app window's tabs, as the first (greyed) item of the tray and menu bar menus, in the tray tooltip, and by `nuff-pulse --version`.
 - Update check, on by default (**Check for updates** in Settings → Updates; `check_updates` in the settings file): 10 s after start and once a day, the widget asks GitHub for the newest nuff-pulse release (through the system's `curl`; nothing else is sent). A newer one shows a blue **↑ <version>** button on the bar's list, an **Update available** item in the tray menu and a line in its tooltip; Settings → Updates has **Download** (this OS's zip), **What's new**, **Skip this version** (`skipped_version`) and **Check now**. Nothing is downloaded or installed by itself. `nuff-pulse --check-update` prints what the check finds.
 

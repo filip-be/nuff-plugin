@@ -1,6 +1,6 @@
 [package]
 name = "nuff-pulse"
-version = "1.4.0"
+version = "1.5.0"
 edition = "2024"
 description = "Windows and macOS widget listing active local Claude, GitHub Copilot and FreeHand agent sessions"
 license = "MIT"
