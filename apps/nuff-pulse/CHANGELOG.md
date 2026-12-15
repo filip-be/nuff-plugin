@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The running version is shown right of the app window's tabs, as the first (greyed) item of the tray and menu bar menus, in the tray tooltip, and by `nuff-pulse --version`.
+- Update check, on by default (**Check for updates** in Settings → Updates; `check_updates` in the settings file): 10 s after start and once a day, the widget asks GitHub for the newest nuff-pulse release (through the system's `curl`; nothing else is sent). A newer one shows a blue **↑ <version>** button on the bar's list, an **Update available** item in the tray menu and a line in its tooltip; Settings → Updates has **Download** (this OS's zip), **What's new**, **Skip this version** (`skipped_version`) and **Check now**. Nothing is downloaded or installed by itself. `nuff-pulse --check-update` prints what the check finds.
+
 ## 1.4.0
 
 - [FreeHand](https://github.com/microsoft/FreeHand) sessions are listed, from `~/.freehand/sessions/` (`FREEHAND_HOME` is honoured) and, on Windows, from `~/.freehand` in running WSL distros. No plugin is needed: the session's journal gives Working, the running command, the prompts and the model, and `meta.json` the end of each turn (Done, or Error for `context_full`, `error`, `stopped_max_cost` and the other stops), the context size and the cost. The title is FreeHand's own (auto-titling or `/rename`), else the first prompt, else the first line of a headless run's task. FreeHand sessions have no liveness or Focus (they leave the bar 2 h after their last activity) and no cache countdown. Sessions moved to FreeHand's trash or deleted disappear. Only session folders changed since the start of the day are looked into. Extra roots take the kind `freehand`.

@@ -1,6 +1,6 @@
 //! `%APPDATA%\nuff-pulse\settings.toml` (macOS: `~/Library/Application
 //! Support/nuff-pulse/settings.toml`): bar position per monitor layout,
-//! hotkey, zoom, extra roots and context window overrides. Unknown or broken
+//! hotkey, zoom, extra roots, context window overrides and the update check. Unknown or broken
 //! values fall back to defaults; the file is only written by the app.
 
 use crate::model::{Config, Origin};
@@ -61,6 +61,11 @@ pub struct Settings {
     pub extra_roots: Vec<ExtraRoot>,
     /// Model-name prefix → context window in tokens; the longest prefix wins.
     pub context_windows: BTreeMap<String, u64>,
+    /// Check GitHub for a newer release at start and once a day.
+    pub check_updates: bool,
+    /// A release the user chose to skip: no offer until a newer one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skipped_version: Option<String>,
     /// A broken settings file could not be kept aside: never overwrite it.
     #[serde(skip)]
     pub save_blocked: bool,
@@ -77,6 +82,8 @@ impl Default for Settings {
             bar_positions: BTreeMap::new(),
             extra_roots: Vec::new(),
             context_windows: BTreeMap::new(),
+            check_updates: true,
+            skipped_version: None,
             save_blocked: false,
         }
     }
@@ -305,6 +312,9 @@ mod tests {
         });
         s.context_windows.insert("claude-opus".into(), 1_000_000);
         assert_eq!(Settings::parse(&s.to_toml()), s);
+        s.skipped_version = Some("1.6.0".into());
+        s.check_updates = false;
+        assert_eq!(Settings::parse(&s.to_toml()), s);
         // Missing fields take defaults; a broken file is ignored.
         let p = Settings::parse("bar_mode = \"pill\"\n");
         assert_eq!(
@@ -315,6 +325,9 @@ mod tests {
         assert_eq!(p.zoom, 1.0);
         assert!(p.bar_cost);
         assert!(!Settings::parse("bar_cost = false\n").bar_cost);
+        assert!(p.check_updates);
+        assert_eq!(p.skipped_version, None);
+        assert!(!Settings::default().to_toml().contains("skipped_version"));
     }
 
     #[test]

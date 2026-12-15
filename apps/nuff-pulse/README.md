@@ -31,7 +31,7 @@ The app window, with every session of the day and the selected one's details:
 
 The exe is not code-signed, so SmartScreen may warn the first time; **More info → Run anyway** starts it.
 
-To update, quit the widget from the tray menu and replace `nuff-pulse.exe`. To uninstall, untick Start with Windows, quit, and delete the folder, `%APPDATA%\nuff-pulse` (settings) and `%USERPROFILE%\.nuff-pulse` (hook files). The widget never writes to `~/.claude`, `~/.copilot` or `~/.freehand`.
+To update, quit the widget from the tray menu and replace `nuff-pulse.exe`. The widget says when a newer release is out (see **Updates** below). To uninstall, untick Start with Windows, quit, and delete the folder, `%APPDATA%\nuff-pulse` (settings) and `%USERPROFILE%\.nuff-pulse` (hook files). The widget never writes to `~/.claude`, `~/.copilot` or `~/.freehand`.
 
 ### macOS
 
@@ -58,7 +58,8 @@ What differs on macOS:
 - **Click a row** to clear its alert and bring its window to the front: Windows Terminal, VS Code (the window whose title has the workspace folder), the GitHub Copilot app or the Claude app. Any other host is left alone rather than focusing a wrong window. WSL sessions are matched by window title.
 - **Tray icon**: a badge with the number of alerts, blinking while a session needs you. Left click shows or hides the bar; the menu has Show bar, Open app, Settings, Start with Windows and Quit.
 - **App window** (`app` on the bar, or the tray): today's sessions with state, title, runtime, context, cache, model and cost, and a detail pane (workspace, branch, model, context meter, cache expiry, subagents, permission mode, last prompt, recent state changes, Focus window, Copy resume command, Hide from bar / Show on bar). Hidden sessions are marked “(hidden)”. Cost is in dollars: for Claude the list-price total Claude Code keeps (notional on a subscription), live while the session runs when `nuff-pulse-cc` writes its Cost File, else as Claude Code saved it when the session last exited; for Copilot the GitHub AI credits used at $0.01 each, updated as requests are recorded, including subagents. If live Copilot accounting is incomplete, Pulse shows the last reported total, if available. For FreeHand the running total FreeHand keeps, when it knows the model's prices.
-- **Settings** (`%APPDATA%\nuff-pulse\settings.toml`, on macOS `~/Library/Application Support/nuff-pulse/settings.toml`, edited in the app window): hotkey, cost on the bar (on by default; `bar_cost`), zoom, extra roots (folders read besides the defaults, optionally polled; kind `claude`, `copilot`, `freehand` or `pulse`), context window per model-name prefix. Start with Windows adds or removes an `HKCU\…\Run` entry; it is off by default.
+- **Version and updates**: the running version is shown right of the app window's tabs, at the top of the tray menu, in the tray tooltip and by `nuff-pulse --version`. With **Check for updates** on (the default; `check_updates` in the settings file), the widget asks GitHub for the newest nuff-pulse release 10 s after it starts and once a day while it runs; **Check now** in Settings → Updates asks at once. When a newer release is out, the bar's list shows a blue **↑ <version>** button, the tray menu an **Update available: <version>…** item and its tooltip a line, all leading to Settings → Updates: **Download** opens this OS's zip on GitHub, **What's new** the release notes, and **Skip this version** hides the button and the menu item until a newer release than that one (`skipped_version`). Nothing is downloaded or installed by the widget; to update, replace it as described under Install. The pill, the tray badge and its blinking stay for sessions only. A failed check (offline, rate-limited) is tried again an hour later, and Settings shows the error and when a check last worked.
+- **Settings** (`%APPDATA%\nuff-pulse\settings.toml`, on macOS `~/Library/Application Support/nuff-pulse/settings.toml`, edited in the app window): update check (on by default; `check_updates`, `skipped_version`), hotkey, cost on the bar (on by default; `bar_cost`), zoom, extra roots (folders read besides the defaults, optionally polled; kind `claude`, `copilot`, `freehand` or `pulse`), context window per model-name prefix. Start with Windows adds or removes an `HKCU\…\Run` entry; it is off by default.
 - **WSL**: the `~/.claude`, `~/.copilot`, `~/.freehand` and `~/.nuff-pulse` folders of each *running* distro are read through `\\wsl.localhost\<distro>\` and polled every 5 s; the list of running distros is refreshed every 30 s. Stopped distros are never started.
 
 Only one widget runs per Windows session; starting it again shows the bar.
@@ -72,6 +73,8 @@ cargo run --release -- --dump
 ```powershell
 cargo run --release -- --watch
 ```
+
+`nuff-pulse --version` prints the version, and `nuff-pulse --check-update` asks GitHub for the newest release and prints what the widget's update check would find.
 
 ## What it reads
 
@@ -103,6 +106,8 @@ Context turns amber at 60 % of the window or 250k tokens, red at 80 % or 350k; w
 A Claude session that ends its turn while subagents or shell commands it sent to the background still run stays Working (“Waiting for subagents”, “Waiting for 2 background commands”), whatever the status file and hooks say: the transcript tells it when each one reports back or is stopped. A background command that never finishes, such as a dev server, keeps the session Working until it is stopped, or until 2 hours pass without activity.
 
 It only reads session files, except for deleting hook files of sessions that ended more than 24 hours ago (or that were untouched for 7 days).
+
+Its only network request is the update check: an HTTPS `GET` of `https://api.github.com/repos/filip-be/nuff-plugin/releases` through the system's `curl` (`%SystemRoot%\System32\curl.exe`, built into Windows 10 1803 and later; `/usr/bin/curl` on macOS), with the user agent `nuff-pulse/<version>` and nothing else about you or your sessions. Only releases tagged `apps/nuff-pulse/v<version>` count; drafts and pre-releases are ignored. Untick **Check for updates** and it is made only when you click **Check now**.
 
 ## Resources
 

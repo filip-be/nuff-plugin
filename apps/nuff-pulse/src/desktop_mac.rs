@@ -231,6 +231,14 @@ pub fn claim_single_instance() -> bool {
     unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) == 0 }
 }
 
+/// Opens a nuff-pulse release page or download in the default browser;
+/// any other address is ignored.
+pub fn open_url(url: &str) {
+    if crate::update::is_release_link(url) {
+        let _ = std::process::Command::new("/usr/bin/open").arg(url).spawn();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

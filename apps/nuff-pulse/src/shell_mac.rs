@@ -36,6 +36,8 @@ const CMD_OPEN_APP: &str = "open_app";
 const CMD_SETTINGS: &str = "settings";
 const CMD_AUTOSTART: &str = "autostart";
 const CMD_QUIT: &str = "quit";
+const CMD_VERSION: &str = "version";
+const CMD_UPDATE: &str = "update";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShellEvent {
@@ -65,6 +67,8 @@ pub struct TrayState {
     pub tooltip: String,
     /// For the check mark on "Show bar".
     pub bar_visible: bool,
+    /// A newer release to offer in the menu.
+    pub update: Option<String>,
 }
 
 type Emit = Arc<dyn Fn(ShellEvent) + Send + Sync>;
@@ -90,6 +94,10 @@ pub struct Shell {
 /// Main-thread state.
 struct Main {
     tray: TrayIcon,
+    menu: Menu,
+    /// "Update available: …", in the menu while `update_shown` is set.
+    update_item: MenuItem,
+    update_shown: Option<String>,
     show_bar: CheckMenuItem,
     autostart: CheckMenuItem,
     manager: Option<GlobalHotKeyManager>,
@@ -296,8 +304,17 @@ fn setup(inner: Arc<Mutex<Inner>>, emit: Emit) {
         None,
     );
     let quit = MenuItem::with_id(CMD_QUIT, "Quit nuff-pulse", true, None);
+    let version = MenuItem::with_id(
+        CMD_VERSION,
+        format!("nuff-pulse {}", crate::update::VERSION),
+        false,
+        None,
+    );
+    let update_item = MenuItem::with_id(CMD_UPDATE, "Update available", true, None);
     let menu = Menu::new();
     let _ = menu.append_items(&[
+        &version,
+        &PredefinedMenuItem::separator(),
         &show_bar,
         &open_app,
         &settings,
@@ -308,7 +325,7 @@ fn setup(inner: Arc<Mutex<Inner>>, emit: Emit) {
     ]);
     let icon = Icon::from_rgba(crate::icon::render(ICON_PX, 0, true), ICON_PX, ICON_PX).ok();
     let mut builder = TrayIconBuilder::new()
-        .with_menu(Box::new(menu))
+        .with_menu(Box::new(menu.clone()))
         .with_menu_on_left_click(true)
         .with_tooltip("nuff-pulse");
     if let Some(icon) = icon {
@@ -322,7 +339,7 @@ fn setup(inner: Arc<Mutex<Inner>>, emit: Emit) {
         MenuEvent::set_event_handler(Some(move |e: MenuEvent| match e.id.0.as_str() {
             CMD_SHOW_BAR => emit(ShellEvent::ToggleBar),
             CMD_OPEN_APP => emit(ShellEvent::OpenApp),
-            CMD_SETTINGS => emit(ShellEvent::OpenSettings),
+            CMD_SETTINGS | CMD_UPDATE => emit(ShellEvent::OpenSettings),
             CMD_AUTOSTART => {
                 desktop::set_autostart(!desktop::autostart_enabled());
                 on_main(|| {
@@ -349,6 +366,9 @@ fn setup(inner: Arc<Mutex<Inner>>, emit: Emit) {
     MAIN.with(|m| {
         *m.borrow_mut() = Some(Main {
             tray,
+            menu,
+            update_item,
+            update_shown: None,
             show_bar,
             autostart,
             manager: GlobalHotKeyManager::new().ok(),
@@ -469,6 +489,21 @@ fn refresh_tray(inner: &Arc<Mutex<Inner>>) {
             main.tip = tray.tooltip.clone();
         }
         main.show_bar.set_checked(tray.bar_visible);
+        if main.update_shown != tray.update {
+            match &tray.update {
+                Some(v) => {
+                    main.update_item.set_text(format!("Update available: {v}…"));
+                    if main.update_shown.is_none() {
+                        // Under the version line.
+                        let _ = main.menu.insert(&main.update_item, 1);
+                    }
+                }
+                None => {
+                    let _ = main.menu.remove(&main.update_item);
+                }
+            }
+            main.update_shown = tray.update.clone();
+        }
     });
 }
 

@@ -204,3 +204,23 @@ pub fn claim_single_instance() -> bool {
         !h.is_null() && GetLastError() != ERROR_ALREADY_EXISTS
     }
 }
+
+/// Opens a nuff-pulse release page or download in the default browser;
+/// any other address is ignored.
+pub fn open_url(url: &str) {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    if !crate::update::is_release_link(url) {
+        return;
+    }
+    unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            wide("open").as_ptr(),
+            wide(url).as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        );
+    }
+}

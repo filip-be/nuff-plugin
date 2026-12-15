@@ -57,6 +57,19 @@ pub fn clock(t: f64, today: f64) -> String {
     format!("{:02}:{:02}", s / 3600, (s / 60) % 60)
 }
 
+/// When something happened, for a sentence: `today at 09:12`,
+/// `yesterday at 22:40`, `3 days ago`.
+pub fn when(t: f64, now: f64) -> String {
+    let today = crate::util::start_of_today(now);
+    if t >= today {
+        format!("today at {}", clock(t, today))
+    } else if t >= today - 86400.0 {
+        format!("yesterday at {}", clock(t, today))
+    } else {
+        format!("{} days ago", ((today - t) / 86400.0).ceil() as u64)
+    }
+}
+
 /// How long ago, compact: `now`, `5m`, `2h`.
 pub fn ago(t: f64, now: f64) -> String {
     let d = (now - t).max(0.0);
@@ -110,7 +123,9 @@ pub fn summary(rows: &[Row], now: f64) -> Summary {
 }
 
 /// Tray tooltip, at most 127 characters.
-pub fn tooltip(s: &Summary) -> String {
+/// The tray tooltip: version and session counts, and on a second line a
+/// newer release (`update`) when there is one to offer.
+pub fn tooltip(s: &Summary, update: Option<&str>) -> String {
     let mut parts = Vec::new();
     if s.needs_you > 0 {
         parts.push(format!("{} need you", s.needs_you));
@@ -131,7 +146,14 @@ pub fn tooltip(s: &Summary) -> String {
     } else {
         parts.join(", ")
     };
-    crate::util::short(&format!("nuff-pulse: {body}"), 127)
+    let v = crate::update::VERSION;
+    let tail = update.map_or(String::new(), |u| format!("\nUpdate {u} available"));
+    // Windows keeps 127 characters: the counts give way, not the update.
+    let head = crate::util::short(
+        &format!("nuff-pulse {v}: {body}"),
+        127usize.saturating_sub(tail.chars().count()),
+    );
+    format!("{head}{tail}")
 }
 
 /// Resume command run in the session's folder, for the shell it runs in:
@@ -233,6 +255,15 @@ mod tests {
     }
 
     #[test]
+    fn when_in_a_sentence() {
+        let now = crate::util::now();
+        let today = crate::util::start_of_today(now);
+        assert!(when(now, now).starts_with("today at "));
+        assert!(when(today - 3600.0, now).starts_with("yesterday at "));
+        assert_eq!(when(today - 2.5 * 86400.0, now), "3 days ago");
+    }
+
+    #[test]
     fn countdowns() {
         assert_eq!(left(0.0), "cold");
         assert_eq!(left(59.0), "<1m");
@@ -264,10 +295,14 @@ mod tests {
             (4, 2, true, 1, 1)
         );
         assert_eq!(s.urgent_cache, Some(100.0), "working sessions count too");
-        assert_eq!(tooltip(&s), "nuff-pulse: 1 need you, 1 done, 1 working");
+        let v = crate::update::VERSION;
         assert_eq!(
-            tooltip(&Summary::default()),
-            "nuff-pulse: no active sessions"
+            tooltip(&s, None),
+            format!("nuff-pulse {v}: 1 need you, 1 done, 1 working")
+        );
+        assert_eq!(
+            tooltip(&Summary::default(), Some("9.0.0")),
+            format!("nuff-pulse {v}: no active sessions\nUpdate 9.0.0 available")
         );
         // Seen but not answered: still blinks.
         assert!(summary(&[row(Display::NeedsYou, false, None)], 0.0).blink);

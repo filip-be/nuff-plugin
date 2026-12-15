@@ -28,5 +28,6 @@ pub mod shell;
 #[path = "shell_mac.rs"]
 pub mod shell;
 pub mod tailer;
+pub mod update;
 pub mod util;
 pub mod wsl;

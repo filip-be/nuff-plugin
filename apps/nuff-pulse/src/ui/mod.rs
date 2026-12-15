@@ -4,7 +4,8 @@
 //! thread).
 //!
 //! Threads: the engine thread owns the `Engine`, reads files and publishes
-//! rows into `Shared`; the shell thread owns the tray icon and hotkey and
+//! rows into `Shared`; the update thread asks GitHub for a newer release at
+//! start, once a day and on demand; the shell thread owns the tray icon and hotkey and
 //! sends `ShellEvent`s; the UI thread draws and owns the windows. Each wakes
 //! the UI with `request_repaint`, so the UI only repaints on change, once a
 //! minute for countdowns, and while something works (the turning ring).
@@ -19,6 +20,7 @@ use nuff_pulse::model::{Row, SessionKey};
 use nuff_pulse::roots::{self, Root};
 use nuff_pulse::settings::{self, BarMode, Settings};
 use nuff_pulse::shell::{Shell, ShellEvent, TrayState};
+use nuff_pulse::update::{self, Release};
 use nuff_pulse::{desktop, fmt, util, wsl};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,6 +31,10 @@ use std::time::Duration;
 pub const BAR_WIDTH: f32 = 460.0;
 /// At startup, a Done older than this raises no alert.
 const STARTUP_SEEN_DONE: f64 = 5.0 * 60.0;
+/// The first update check waits this long after start, for the network.
+const FIRST_CHECK_AFTER: f64 = 10.0;
+/// A failed check is tried again this much later.
+const RETRY_CHECK_AFTER: f64 = 3600.0;
 
 pub fn app_viewport() -> ViewportId {
     ViewportId::from_hash_of("nuff-pulse-app")
@@ -39,6 +45,39 @@ pub fn app_viewport() -> ViewportId {
 pub struct Published {
     pub rows: Vec<Row>,
     pub roots: Vec<Root>,
+}
+
+/// What the update check found; the bar, the tray and Settings show it.
+#[derive(Debug, Clone, Default)]
+pub struct UpdateState {
+    pub checking: bool,
+    /// The newest release found by the last check that worked.
+    pub latest: Option<Release>,
+    /// When a check last worked, and what the last one that failed said
+    /// (cleared by one that works).
+    pub last_ok: Option<f64>,
+    pub error: Option<String>,
+    /// The settings' `skipped_version`.
+    pub skipped: Option<String>,
+}
+
+impl UpdateState {
+    /// The latest release when it is newer than this build.
+    pub fn newer(&self) -> Option<&Release> {
+        self.latest
+            .as_ref()
+            .filter(|r| update::is_newer(&r.version, update::VERSION))
+    }
+
+    /// A newer release the user has not skipped: the one the bar and the
+    /// tray offer.
+    pub fn offer(&self) -> Option<&Release> {
+        self.newer().filter(|r| {
+            self.skipped
+                .as_deref()
+                .is_none_or(|s| update::is_newer(&r.version, s))
+        })
+    }
 }
 
 pub enum Cmd {
@@ -58,6 +97,11 @@ pub struct Shared {
     pub bar_visible: AtomicBool,
     pub app_open: AtomicBool,
     pub shell: Mutex<Option<Arc<Shell>>>,
+    pub update: Mutex<UpdateState>,
+    /// The settings' `check_updates`, for the update thread.
+    pub check_updates: AtomicBool,
+    /// Wakes the update thread for a check now.
+    pub check_now: Mutex<Sender<()>>,
 }
 
 impl Shared {
@@ -75,12 +119,27 @@ impl Shared {
             return;
         };
         let s = fmt::summary(rows, util::now());
+        let offer = self.offer_version();
         shell.set_tray(TrayState {
             alerts: s.alerts,
             blink: s.blink,
-            tooltip: fmt::tooltip(&s),
+            tooltip: fmt::tooltip(&s, offer.as_deref()),
             bar_visible: self.bar_visible.load(Ordering::Relaxed),
+            update: offer,
         });
+    }
+
+    /// The version of the release the bar and the tray offer, if any.
+    pub fn offer_version(&self) -> Option<String> {
+        self.update
+            .lock()
+            .unwrap()
+            .offer()
+            .map(|r| r.version.clone())
+    }
+
+    pub fn check_updates_now(&self) {
+        let _ = self.check_now.lock().unwrap().send(());
     }
 }
 
@@ -203,6 +262,7 @@ impl App {
         let ctx = cc.egui_ctx.clone();
         ctx.set_zoom_factor(settings.zoom);
         let (tx, rx) = channel();
+        let (check_tx, check_rx) = channel();
         let shared = Arc::new(Shared {
             data: Mutex::new(Published::default()),
             cmd: Mutex::new(tx),
@@ -214,6 +274,12 @@ impl App {
             bar_visible: AtomicBool::new(settings.bar_visible),
             app_open: AtomicBool::new(false),
             shell: Mutex::new(None),
+            update: Mutex::new(UpdateState {
+                skipped: settings.skipped_version.clone(),
+                ..Default::default()
+            }),
+            check_updates: AtomicBool::new(settings.check_updates),
+            check_now: Mutex::new(check_tx),
         });
         let ev_shared = shared.clone();
         let ev_ctx = ctx.clone();
@@ -235,6 +301,12 @@ impl App {
             let _ = std::thread::Builder::new()
                 .name("nuff-pulse-engine".into())
                 .spawn(move || worker(ctx, shared, rx, settings));
+        }
+        {
+            let (shared, ctx) = (shared.clone(), ctx.clone());
+            let _ = std::thread::Builder::new()
+                .name("nuff-pulse-update".into())
+                .spawn(move || updater(ctx, shared, check_rx));
         }
         let win = Arc::new(Mutex::new(window::WinState::new(&settings)));
         App {
@@ -435,6 +507,17 @@ impl App {
                 }
             }
         }
+        // Skip this version / Stop skipping, from the app window: saved at
+        // once, without the rest of the form.
+        let skip = self.win.lock().unwrap().skip.take();
+        if let Some(skip) = skip {
+            self.settings.skipped_version = skip.clone();
+            self.save_settings();
+            self.win.lock().unwrap().edit.skipped_version = skip.clone();
+            self.shared.update.lock().unwrap().skipped = skip;
+            self.shared.push_tray(&self.shared.rows());
+            ctx.request_repaint_of(app_viewport());
+        }
         // Settings saved in the app window.
         let applied = self.win.lock().unwrap().apply.take();
         if let Some(mut s) = applied {
@@ -442,6 +525,14 @@ impl App {
             s.bar_mode = self.settings.bar_mode;
             s.bar_visible = self.settings.bar_visible;
             s.zoom = self.settings.zoom;
+            s.skipped_version = self.settings.skipped_version.clone();
+            let turned_on = s.check_updates && !self.settings.check_updates;
+            self.shared
+                .check_updates
+                .store(s.check_updates, Ordering::Relaxed);
+            if turned_on {
+                self.shared.check_updates_now();
+            }
             let candidate = s.hotkey.clone();
             let hotkey_changed = candidate != self.settings.hotkey;
             // The file keeps the working hotkey until the new one registers.
@@ -456,6 +547,7 @@ impl App {
                 shell.set_hotkey(settings::parse_hotkey(&candidate));
             }
             let mut w = self.win.lock().unwrap();
+            w.edit.skipped_version = self.settings.skipped_version.clone();
             w.status = match saved {
                 Ok(()) => "Saved.".into(),
                 Err(e) => format!("Could not save: {e}"),
@@ -565,6 +657,9 @@ impl eframe::App for App {
         }
         if out.open_app {
             self.open_app(&ctx, false);
+        }
+        if out.open_update {
+            self.open_app(&ctx, true);
         }
         // Compared zoomed: a zoom keeps the size in points but not on screen.
         let zoomed = out.size * ctx.zoom_factor();
@@ -691,5 +786,61 @@ fn worker(ctx: egui::Context, shared: Arc<Shared>, rx: Receiver<Cmd>, settings: 
                 ctx.request_repaint_of(app_viewport());
             }
         }
+    }
+}
+
+/// The update thread: asks GitHub for the newest release shortly after
+/// start and then once a day while checking is on, and whenever woken
+/// (Check now, or checking turned on). Only `update::check` touches the
+/// network.
+fn updater(ctx: egui::Context, shared: Arc<Shared>, wake: Receiver<()>) {
+    let repaint = |shared: &Shared| {
+        ctx.request_repaint_of(ViewportId::ROOT);
+        if shared.app_open.load(Ordering::Relaxed) {
+            ctx.request_repaint_of(app_viewport());
+        }
+    };
+    let mut next = util::now() + FIRST_CHECK_AFTER;
+    loop {
+        let now = util::now();
+        let on = shared.check_updates.load(Ordering::Relaxed);
+        if !(on && now >= next) {
+            // Wall-clock time is checked at least hourly, so a machine that
+            // slept through the due time checks soon after it wakes.
+            let wait = if on {
+                (next - now).clamp(1.0, 3600.0)
+            } else {
+                3600.0
+            };
+            match wake.recv_timeout(Duration::from_secs_f64(wait)) {
+                Ok(()) => {}
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
+        shared.update.lock().unwrap().checking = true;
+        repaint(&shared);
+        let result = update::check();
+        let now = util::now();
+        {
+            let mut u = shared.update.lock().unwrap();
+            u.checking = false;
+            match result {
+                Ok(latest) => {
+                    u.latest = latest;
+                    u.last_ok = Some(now);
+                    u.error = None;
+                    next = now + update::CHECK_EVERY;
+                }
+                Err(e) => {
+                    u.error = Some(e);
+                    next = now + RETRY_CHECK_AFTER;
+                }
+            }
+        }
+        // Clicks on Check now made while this one ran are answered by it.
+        while wake.try_recv().is_ok() {}
+        shared.push_tray(&shared.rows());
+        repaint(&shared);
     }
 }
