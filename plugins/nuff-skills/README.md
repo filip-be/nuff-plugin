@@ -51,14 +51,19 @@ Both reviews start automatically, and both are loops.
 
 A loop ends when the reviewer has no findings left. If the agent and the reviewer still disagree and neither has a new argument, those findings are marked **Open** and handed to you with both positions.
 
-The reviewer is read-only and comes from a different model provider, run through GitHub Copilot CLI at high reasoning effort:
+The reviewer is read-only and comes from a different model provider, at high reasoning effort:
 
 | Agent's own model | Reviewer |
 | ----------------- | -------- |
 | GPT | `claude-opus-5.5` |
 | Claude, Gemini or other | `gpt-6.2-sol` |
 
-If Copilot CLI is missing or fails, the agent stops and asks you to fix it and retry, use one of its own subagents as the reviewer, or skip the review.
+How it runs depends on the agent's host:
+
+- **GitHub Copilot** (Copilot CLI, the GitHub Copilot app, Copilot in VS Code): as one of the agent's own subagents, set to the reviewer model. No shell command, so no extra permission prompt.
+- **Any other host** (Claude Code, FreeHand, …): through GitHub Copilot CLI as a shell command.
+
+If the reviewer can't run (Copilot CLI missing or failing, or the reviewer model refused), the agent stops and asks you to fix it and retry, use one of its own subagents as the reviewer, or skip the review.
 
 ### When to clear the context
 
@@ -78,7 +83,7 @@ A short opener of one to three sentences says what the change is for. Below it, 
 | grilling | Interview the user relentlessly about a plan, decision, or idea until every branch of the design tree is resolved and the plan has passed adversarial review. The reusable interview primitive behind grill-me. | Yes |
 | domain-modeling | Actively build and sharpen a project's domain model — challenge terms against the glossary, stress-test with edge-case scenarios, and update CONTEXT.md and ADRs inline. | Yes |
 | challenge-domain-model | Challenge existing domain model, CLAUDE.md/AGENTS.md and README files structure | No |
-| adversarial-review | Independent review of a plan or of finished code by a model from a different provider (via GitHub Copilot CLI) when available, else a host subagent, looped until no real gaps remain or only deadlocked disagreements are left for the user. grilling runs it before presenting the plan; grill-me puts the code review in the plan as its final step. | Yes |
+| adversarial-review | Independent review of a plan or of finished code by a model from a different provider (a subagent on GitHub Copilot, GitHub Copilot CLI elsewhere) when available, else a host subagent, looped until no real gaps remain or only deadlocked disagreements are left for the user. grilling runs it before presenting the plan; grill-me puts the code review in the plan as its final step. | Yes |
 | pr-description | Write pull request descriptions as a short opener with the full agent-written text collapsed below it in a `<details>` block labelled with the model's name. | Yes |
 | implement-plan | Implement the plan defined in `.agents/PLAN.md` (e.g. one written by grill-me). | No |
 
