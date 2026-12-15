@@ -29,7 +29,7 @@ An independent check of the agent's work by a Reviewer — from a different mode
 _Avoid_: Peer review, second opinion
 
 **Reviewer**:
-The independent, read-only model that performs an Adversarial review: a different provider's model via the GitHub Copilot CLI when available, otherwise a subagent of the agent's own host, chosen by the user. It never changes the work itself.
+The independent, read-only model that performs an Adversarial review: a different provider's model, run as a subagent on a GitHub Copilot host or via the GitHub Copilot CLI elsewhere, otherwise a subagent of the agent's own host, chosen by the user. It never changes the work itself.
 _Avoid_: Critic, judge, verifier
 
 **Plan review**:

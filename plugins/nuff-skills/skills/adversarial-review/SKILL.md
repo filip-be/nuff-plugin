@@ -78,9 +78,9 @@ PowerShell: `Get-Content <brief-file> -Raw | copilot <same flags>`.
 Used for the Copilot subagent engine, and for the host subagent when the user chose it in step 2.
 
 - **Model** — set it on the subagent call:
-  - Copilot subagent: the Reviewer model from step 1. Copilot CLI's `task` tool takes the model ID as is; VS Code's `runSubagent` takes the model's display name with its vendor, e.g. `Claude Opus 5.5 (copilot)`. Ask for **high** reasoning effort when the tool takes one. If the tool refuses the model, or the subagent reports it ran on another model, that is a failed run (step 2).
+  - Copilot subagent: the Reviewer model from step 1. Copilot CLI's `task` tool takes the model ID as is; VS Code's `runSubagent` takes the model's display name with its vendor, as the model picker lists it, e.g. `Claude Opus 5.5 (copilot)`. Ask for **high** reasoning effort when the tool takes one. A model the host can't honour may be dropped silently, and the subagent then runs on your own model, so check it (see **Prompt**). If the tool refuses the model, or the subagent's model line is missing or names another model, that is a failed run (step 2).
   - Host subagent: the Reviewer model when your host can run it; otherwise a strong model at **high** effort, e.g. Claude Opus or GPT Sol. Never the top, most expensive tier (e.g. Claude Fable, GPT Astra).
-- **Prompt** — tell the subagent to read the Review brief file and follow it, working in the workspace root and staying read-only.
+- **Prompt** — tell the subagent to read the Review brief file and follow it, working in the workspace root and staying read-only. For the Copilot subagent, also tell it to start its answer with one line `MODEL: <the model it runs on>`.
 - **Later rounds** — send the follow-up to the same subagent when your host can resume it (Claude Code: `SendMessage` to that agent). Otherwise start a fresh subagent per round, on the same model, with the full brief plus every earlier round's Findings and your responses.
 
 ## 5. Respond to Findings
@@ -107,7 +107,7 @@ For each Finding either **fix it** (and commit) or **reject it** with a concrete
 
 After `VERDICT: CLEAN` or a deadlock, report to the user in chat:
 
-- Reviewer engine (Copilot subagent, Copilot CLI or host subagent), model and number of rounds.
+- Reviewer engine (Copilot subagent, Copilot CLI or host subagent), model and number of rounds. For the Copilot subagent, give the model from its `MODEL:` line.
 - What was fixed or decided because of the review.
 - Findings you rejected and the Reviewer accepted.
 - **Open** — Findings left in deadlock, with both sides' positions, for the user to decide.
