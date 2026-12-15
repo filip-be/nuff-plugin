@@ -1537,7 +1537,7 @@ dependencies = [
 
 [[package]]
 name = "nuff-pulse"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "dispatch2",
  "eframe",

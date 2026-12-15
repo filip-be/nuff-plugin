@@ -27,11 +27,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
     DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetClassNameW, GetCursorPos,
     GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowRect, GetWindowThreadProcessId,
-    HICON, ICONINFO, IsZoomed, KillTimer, MF_CHECKED, MF_SEPARATOR, MF_STRING, MSG, PostMessageW,
-    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow,
-    SetTimer, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage,
-    WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_HOTKEY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
-    WM_TIMER, WNDCLASSEXW,
+    HICON, ICONINFO, IsZoomed, KillTimer, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG,
+    PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SM_CXSMICON,
+    SetForegroundWindow, SetMenuDefaultItem, SetTimer, TPM_BOTTOMALIGN, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_HOTKEY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW,
 };
 
 const CLASS: &str = "nuff-pulse-shell";
@@ -52,6 +52,8 @@ const CMD_OPEN_APP: usize = 2;
 const CMD_SETTINGS: usize = 3;
 const CMD_AUTOSTART: usize = 4;
 const CMD_QUIT: usize = 5;
+const CMD_VERSION: usize = 6;
+const CMD_UPDATE: usize = 7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShellEvent {
@@ -80,6 +82,8 @@ pub struct TrayState {
     pub tooltip: String,
     /// For the check mark on "Show bar".
     pub bar_visible: bool,
+    /// A newer release to offer in the menu.
+    pub update: Option<String>,
 }
 
 #[derive(Default)]
@@ -510,20 +514,34 @@ unsafe fn make_icon(size: u32, rgba: &[u8]) -> HICON {
 
 unsafe fn show_menu(hwnd: HWND) {
     unsafe {
-        let bar_visible = CTX.with(|c| {
-            c.borrow()
-                .as_ref()
-                .is_some_and(|x| x.inner.lock().unwrap().tray.bar_visible)
+        let (bar_visible, update) = CTX.with(|c| {
+            c.borrow().as_ref().map_or((false, None), |x| {
+                let tray = &x.inner.lock().unwrap().tray;
+                (tray.bar_visible, tray.update.clone())
+            })
         });
         let autostart = desktop::autostart_enabled();
         let menu = CreatePopupMenu();
         if menu.is_null() {
             return;
         }
-        let item = |id: usize, text: &str, checked: bool| {
-            let flags = MF_STRING | if checked { MF_CHECKED } else { 0 };
-            AppendMenuW(menu, flags, id, wide(text).as_ptr());
+        let flagged = |id: usize, text: &str, flags: u32| {
+            AppendMenuW(menu, MF_STRING | flags, id, wide(text).as_ptr());
         };
+        let item = |id: usize, text: &str, checked: bool| {
+            flagged(id, text, if checked { MF_CHECKED } else { 0 });
+        };
+        flagged(
+            CMD_VERSION,
+            &format!("nuff-pulse {}", crate::update::VERSION),
+            MF_GRAYED,
+        );
+        if let Some(v) = &update {
+            // Bold, as the menu's default item.
+            flagged(CMD_UPDATE, &format!("Update available: {v}…"), 0);
+            SetMenuDefaultItem(menu, CMD_UPDATE as u32, 0);
+        }
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         item(CMD_SHOW_BAR, "Show bar", bar_visible);
         item(CMD_OPEN_APP, "Open app", false);
         item(CMD_SETTINGS, "Settings", false);
@@ -549,7 +567,7 @@ unsafe fn show_menu(hwnd: HWND) {
         match cmd as usize {
             CMD_SHOW_BAR => emit(ShellEvent::ToggleBar),
             CMD_OPEN_APP => emit(ShellEvent::OpenApp),
-            CMD_SETTINGS => emit(ShellEvent::OpenSettings),
+            CMD_SETTINGS | CMD_UPDATE => emit(ShellEvent::OpenSettings),
             CMD_AUTOSTART => {
                 desktop::set_autostart(!autostart);
             }

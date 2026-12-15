@@ -28,6 +28,8 @@ pub struct BarOut {
     pub size: Vec2,
     pub toggle_mode: bool,
     pub open_app: bool,
+    /// The update button was clicked: open Settings → Updates.
+    pub open_update: bool,
 }
 
 fn frame(ui: &Ui) -> egui::Frame {
@@ -64,6 +66,7 @@ pub fn show(
         size: Vec2::ZERO,
         toggle_mode: false,
         open_app: false,
+        open_update: false,
     };
     let t = ui.input(|i| i.time);
     let full = ui.max_rect();
@@ -223,6 +226,24 @@ fn list(
                 .clicked()
             {
                 out.open_app = true;
+            }
+            // A newer release: a button that opens Settings → Updates.
+            if let Some(v) = shared.offer_version() {
+                let blue = look::state_color(ui, Display::Working);
+                let text = RichText::new(format!("↑ {v}")).color(ui.visuals().panel_fill);
+                let button = egui::Button::new(text)
+                    .fill(blue)
+                    .min_size(Vec2::new(30.0, 26.0));
+                if ui
+                    .add(button)
+                    .on_hover_text(format!(
+                        "nuff-pulse {v} is available (you have {}). Click for details.",
+                        nuff_pulse::update::VERSION
+                    ))
+                    .clicked()
+                {
+                    out.open_update = true;
+                }
             }
         });
     });

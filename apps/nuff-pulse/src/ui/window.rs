@@ -25,6 +25,9 @@ pub struct WinState {
     pub apply: Option<Settings>,
     pub status: String,
     pub hotkey_ok: Option<bool>,
+    /// Skip this version (`Some(Some(v))`) or Stop skipping (`Some(None)`),
+    /// for the UI thread to save.
+    pub skip: Option<Option<String>>,
     /// Context window overrides as text rows while editing.
     windows: Vec<(String, String)>,
 }
@@ -39,6 +42,7 @@ impl WinState {
             apply: None,
             status: String::new(),
             hotkey_ok: None,
+            skip: None,
             windows: Vec::new(),
         };
         w.load_windows();
@@ -73,6 +77,21 @@ pub fn show(ui: &mut Ui, shared: &Shared, win: &Mutex<WinState>) {
         ui.horizontal(|ui| {
             ui.selectable_value(&mut w.tab, Tab::Sessions, "Sessions");
             ui.selectable_value(&mut w.tab, Tab::Settings, "Settings");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let version = format!("nuff-pulse {}", nuff_pulse::update::VERSION);
+                match shared.offer_version() {
+                    Some(v) => {
+                        let text = RichText::new(format!("{version} · {v} available"))
+                            .color(look::state_color(ui, nuff_pulse::model::Display::Working));
+                        if ui.link(text).on_hover_text("Settings → Updates").clicked() {
+                            w.tab = Tab::Settings;
+                        }
+                    }
+                    None => {
+                        ui.label(RichText::new(version).weak());
+                    }
+                }
+            });
         });
     });
     match w.tab {
@@ -356,6 +375,9 @@ fn state_name(s: nuff_pulse::model::State) -> &'static str {
 fn settings_tab(ui: &mut Ui, shared: &Shared, w: &mut WinState) {
     egui::CentralPanel::default().show(ui, |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| {
+            updates(ui, shared, w);
+
+            ui.add_space(10.0);
             ui.heading("Bar");
             ui.horizontal(|ui| {
                 ui.label("Hotkey (pill ↔ list)");
@@ -464,6 +486,111 @@ fn settings_tab(ui: &mut Ui, shared: &Shared, w: &mut WinState) {
                 ui.label(RichText::new(format!("Settings file: {}", p.display())).weak());
             }
         });
+    });
+}
+
+/// Settings → Updates: the running version, what the last check found, the
+/// links to the release, and the check itself.
+fn updates(ui: &mut Ui, shared: &Shared, w: &mut WinState) {
+    use nuff_pulse::model::{Display, Level};
+    use nuff_pulse::update::VERSION;
+    let u = shared.update.lock().unwrap().clone();
+    let blue = look::state_color(ui, Display::Working);
+    let now = util::now();
+    ui.heading("Updates");
+    let auto = shared.check_updates.load(Ordering::Relaxed);
+    let have = format!("You have nuff-pulse {VERSION}");
+    // The first sentence, then what is known of newer releases.
+    let (first, more): (String, Option<RichText>) = match (u.newer(), u.offer()) {
+        (Some(r), Some(_)) => {
+            let when = r
+                .published
+                .as_ref()
+                .map_or(String::new(), |d| format!(" (released {d})"));
+            (
+                format!("{have}."),
+                Some(
+                    RichText::new(format!("nuff-pulse {} is available{when}", r.version))
+                        .color(blue),
+                ),
+            )
+        }
+        (Some(r), None) => (
+            format!("{have}."),
+            Some(RichText::new(format!("{} is available; you skipped it.", r.version)).weak()),
+        ),
+        _ if u.checking => (
+            format!("{have}."),
+            Some(RichText::new("Checking for updates…").weak()),
+        ),
+        _ if u.last_ok.is_some() && u.error.is_none() => {
+            (format!("{have}, the latest version."), None)
+        }
+        _ if !auto => (
+            format!("{have}."),
+            Some(RichText::new("Not checked automatically; Check now still works.").weak()),
+        ),
+        _ => (format!("{have}."), None),
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.label(first);
+        if let Some(more) = more {
+            ui.label(more);
+        }
+    });
+    if let Some(e) = u.error.as_ref().filter(|_| !u.checking) {
+        let last = u.last_ok.map_or(String::new(), |t| {
+            format!(" Last successful check: {}.", fmt::when(t, now))
+        });
+        ui.label(
+            RichText::new(format!("Could not check for updates: {e}.{last}"))
+                .color(look::level_color(ui, Level::Amber)),
+        );
+    }
+    if let Some(r) = u.newer() {
+        let offered = u.offer().is_some();
+        ui.horizontal(|ui| {
+            if ui
+                .button(format!("Download {}", r.version))
+                .on_hover_text(&r.download)
+                .clicked()
+            {
+                nuff_pulse::desktop::open_url(&r.download);
+            }
+            if offered {
+                if ui
+                    .button("What's new")
+                    .on_hover_text("The release notes on GitHub")
+                    .clicked()
+                {
+                    nuff_pulse::desktop::open_url(&r.page);
+                }
+                if ui
+                    .button("Skip this version")
+                    .on_hover_text("No reminder on the bar or the tray until a newer release")
+                    .clicked()
+                {
+                    w.skip = Some(Some(r.version.clone()));
+                    ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+                }
+            } else if ui.button("Stop skipping").clicked() {
+                w.skip = Some(None);
+                ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+            }
+        });
+    }
+    ui.checkbox(&mut w.edit.check_updates, "Check for updates (at start and once a day)")
+        .on_hover_text("Asks GitHub for the newest nuff-pulse release; nothing is downloaded or installed. Save to apply.");
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(!u.checking, egui::Button::new("Check now"))
+            .clicked()
+        {
+            shared.check_updates_now();
+        }
+        if let Some(t) = u.last_ok {
+            ui.label(RichText::new(format!("Last checked {}", fmt::when(t, now))).weak());
+        }
     });
 }
 

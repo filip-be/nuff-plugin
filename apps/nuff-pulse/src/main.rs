@@ -6,6 +6,9 @@
 //!   nuff-pulse --app      the widget with its app window open
 //!   nuff-pulse --dump     print today's sessions once
 //!   nuff-pulse --watch    print them again whenever something changes
+//!   nuff-pulse --version  print the version
+//!   nuff-pulse --check-update
+//!                         ask GitHub for the newest release and print it
 
 // No console window for the widget in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -112,9 +115,42 @@ fn attach_console() {
     }
 }
 
+/// `--check-update`: what the widget's update check would find.
+fn check_update() {
+    use nuff_pulse::update;
+    match update::check() {
+        Ok(Some(r)) if update::is_newer(&r.version, update::VERSION) => {
+            let when = r
+                .published
+                .map_or(String::new(), |d| format!(" (released {d})"));
+            println!(
+                "nuff-pulse {} is available{when}; you have {}.\n{}",
+                r.version,
+                update::VERSION,
+                r.download
+            );
+        }
+        Ok(_) => println!("nuff-pulse {} is the latest version.", update::VERSION),
+        Err(e) => {
+            eprintln!("nuff-pulse: could not check for updates: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let watch = match args.first().map(String::as_str) {
+        Some("--version") => {
+            attach_console();
+            println!("nuff-pulse {}", nuff_pulse::update::VERSION);
+            return;
+        }
+        Some("--check-update") => {
+            attach_console();
+            check_update();
+            return;
+        }
         Some("--dump") => false,
         Some("--watch") => true,
         #[cfg(any(windows, target_os = "macos"))]
@@ -127,7 +163,7 @@ fn main() {
         }
         _ => {
             attach_console();
-            eprintln!("usage: nuff-pulse [--app | --dump | --watch]");
+            eprintln!("usage: nuff-pulse [--app | --dump | --watch | --version | --check-update]");
             std::process::exit(2);
         }
     };
