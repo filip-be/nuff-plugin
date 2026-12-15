@@ -17,7 +17,7 @@ path = "src/main.rs"
 [dependencies]
 serde_json = "1"
 notify = { version = "9", default-features = false }
-eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts"] }
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
 serde = { version = "1", features = ["derive"] }
 raw-window-handle = "0.6"
 toml = "1"
@@ -53,8 +53,8 @@ libc = "0.2"
 notify = { version = "9", default-features = false, features = ["macos_fsevent"] }
 # The menu bar icon and its menu, and the global hotkey (Carbon hot keys,
 # no Accessibility permission needed).
-tray-icon = { version = "0.21", default-features = false }
-global-hotkey = "0.7"
+tray-icon = { version = "0.28", default-features = false }
+global-hotkey = "0.11"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSGeometry", "NSString", "NSThread"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSResponder", "NSRunningApplication", "NSScreen", "NSView", "NSWindow", "NSGraphics"] }
