@@ -21,24 +21,29 @@ Mode comes from the arguments (`plan` or `code`). If none is given, infer it: a 
 
 ## 1. Pick the Reviewer model
 
-| Your own model | Reviewer `--model` |
-| -------------- | ------------------ |
+| Your own model | Reviewer model |
+| -------------- | -------------- |
 | GPT (OpenAI) | `claude-opus-5.5` |
 | Anything else (Claude, Gemini, …) | `gpt-6.2-sol` |
 
 Reasoning effort is always `high`.
 
-## 2. Check the engine
+## 2. Pick the engine
 
-Run `copilot --version`. If it fails, or any Reviewer call below fails (non-zero exit, auth error, unknown model, empty output, or the host's permission system blocks the command), **stop and ask the user** using the built-in tool for asking questions. Show the error and offer three choices:
+The engine is what runs the Reviewer:
 
-- **Fix and retry** — the user fixes Copilot CLI, you retry.
-- **Host subagent** — run the Reviewer as a subagent of your own host (see [Host subagent Reviewer](#host-subagent-reviewer)).
+- **Copilot subagent** — when your host is GitHub Copilot (Copilot CLI, the GitHub Copilot app, or Copilot in VS Code). Run the Reviewer as one of your own subagents on the Reviewer model; see [Run the Reviewer as a subagent](#run-the-reviewer-as-a-subagent). Copilot CLI is not called as a shell command, so there is nothing to check here.
+- **Copilot CLI** — on any other host (Claude Code, FreeHand, …). Run `copilot --version` to check it.
+
+If the check fails, or any Reviewer run below fails (non-zero exit, auth error, unknown or refused model, empty output, or the host's permission system blocks it), **stop and ask the user** using the built-in tool for asking questions. Show the error and offer three choices:
+
+- **Fix and retry** — the user fixes the problem, you retry.
+- **Host subagent** — run the Reviewer as a subagent of your own host, on a model the host can run (see [Run the Reviewer as a subagent](#run-the-reviewer-as-a-subagent)).
 - **Skip** — skip the adversarial review.
 
 If you have no built-in tool for asking questions, end your turn with the error and the choices as one numbered question: a bold short header, lettered options with a short description each, the recommended option first marked "(Recommended)", a last option "Something else: write it", and a closing line `Answer like: 1a, or 1: <your own text>`. Then wait for the reply. Ending a turn to ask is expected and does not end the task.
 
-Never switch engines and never skip without the user's choice. Once the user picks the host subagent, use it for every later review in this session without checking Copilot or asking again.
+Never switch engines and never skip without the user's choice. Once the user picks the host subagent, use it for every later review in this session without checking or asking again.
 
 ## 3. Write the Review brief
 
@@ -54,6 +59,10 @@ Before a `code` review, commit all changes. Compute the base with `git merge-bas
 
 ## 4. Run the Reviewer
 
+The Reviewer ends its answer with `VERDICT: CLEAN` or `VERDICT: FINDINGS` followed by numbered Findings. A run can take several minutes — allow for a long timeout.
+
+### Copilot CLI
+
 Generate one new UUID per review (not per round) and reuse it in every round so the Reviewer keeps its memory. Run from the workspace root and pipe the brief as the prompt:
 
 ```bash
@@ -64,21 +73,19 @@ copilot --model <model> --reasoning-effort high \
 
 PowerShell: `Get-Content <brief-file> -Raw | copilot <same flags>`.
 
-A run can take several minutes — allow for a long timeout. The Reviewer ends its answer with `VERDICT: CLEAN` or `VERDICT: FINDINGS` followed by numbered Findings.
+### Run the Reviewer as a subagent
 
-### Host subagent Reviewer
+Used for the Copilot subagent engine, and for the host subagent when the user chose it in step 2.
 
-Used only when the user chose it in step 2.
-
-- **Model** — a strong model at **high** effort, e.g. Claude Opus or GPT Sol. Never the top, most expensive tier (e.g. Claude Fable, GPT Astra).
+- **Model** — set it on the subagent call:
+  - Copilot subagent: the Reviewer model from step 1. Copilot CLI's `task` tool takes the model ID as is; VS Code's `runSubagent` takes the model's display name with its vendor, e.g. `Claude Opus 5.5 (copilot)`. Ask for **high** reasoning effort when the tool takes one. If the tool refuses the model, or the subagent reports it ran on another model, that is a failed run (step 2).
+  - Host subagent: the Reviewer model when your host can run it; otherwise a strong model at **high** effort, e.g. Claude Opus or GPT Sol. Never the top, most expensive tier (e.g. Claude Fable, GPT Astra).
 - **Prompt** — tell the subagent to read the Review brief file and follow it, working in the workspace root and staying read-only.
-- **Later rounds** — send the follow-up to the same subagent when your host can resume it (Claude Code: `SendMessage` to that agent). Otherwise start a fresh subagent per round with the full brief plus every earlier round's Findings and your responses.
-
-Everything else — brief, rounds, verdict, triage — stays the same.
+- **Later rounds** — send the follow-up to the same subagent when your host can resume it (Claude Code: `SendMessage` to that agent). Otherwise start a fresh subagent per round, on the same model, with the full brief plus every earlier round's Findings and your responses.
 
 ## 5. Respond to Findings
 
-`VERDICT: CLEAN` ends the review. Otherwise handle every Finding, then start the next round by writing a follow-up file with your response to each Finding (by number) and running the same command with the same `--session-id` (or the same subagent, as above).
+`VERDICT: CLEAN` ends the review. Otherwise handle every Finding, then start the next round by writing a follow-up file with your response to each Finding (by number) and running it the same way: the same command with the same `--session-id`, or the subagent as above.
 
 Keep going round by round until `VERDICT: CLEAN`. The only other way out is a deadlock: every remaining Finding is one the Reviewer maintained after your rejection, and neither side has a new argument. Mark those Findings **Open** and finish.
 
@@ -100,7 +107,7 @@ For each Finding either **fix it** (and commit) or **reject it** with a concrete
 
 After `VERDICT: CLEAN` or a deadlock, report to the user in chat:
 
-- Reviewer engine (Copilot CLI or host subagent), model and number of rounds.
+- Reviewer engine (Copilot subagent, Copilot CLI or host subagent), model and number of rounds.
 - What was fixed or decided because of the review.
 - Findings you rejected and the Reviewer accepted.
 - **Open** — Findings left in deadlock, with both sides' positions, for the user to decide.
