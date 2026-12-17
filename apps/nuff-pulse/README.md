@@ -87,7 +87,7 @@ cargo run --release -- --watch
 
 The widget works without the hook plugins, with less precise state: Done is then inferred from the log and its alert waits 3 s for further activity.
 
-Copilot startup-only logs are not listed until a main-thread message arrives. When a host deletes a previously read event log (for example, after a temporary title-generation request), its cached row disappears from both windows; hook files cannot keep that deleted session on the list. A recreated event log is read again.
+Copilot startup-only logs are not listed until a main-thread message arrives. Hooks alone can identify a session, but if a parent log identifies the hook ID as a subagent, Pulse hides that separate row even after the subagent finishes. When a host deletes a previously read event log (for example, after a temporary title-generation request), its cached row disappears from both windows; hook files cannot keep that deleted session on the list. A recreated event log is read again.
 
 A FreeHand session is listed from its first message (a headless `freehand -p` run: from its first model call). Its state is exact without a plugin: the journal says Working, the running command, a stopped turn (Done) and errors, and `meta.json` says when a turn ended (`idle` after Working is Done; `context_full`, `error`, `stopped_max_cost` and the other stops are Error). FreeHand's turn counter, not file times, tells whether `meta.json` is newer than the last message. FreeHand leaves no process facts on disk, so a FreeHand session leaves the bar 2 hours after its last activity, has no Focus window and no cache countdown. A session moved to FreeHand's trash or deleted disappears from both windows.
 

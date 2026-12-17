@@ -270,6 +270,51 @@ fn copilot_hooks_without_a_previously_read_log_are_still_listed() {
 }
 
 #[test]
+fn copilot_subagent_hooks_do_not_create_a_second_session() {
+    let setup = Setup::new("copilot-subagent-hooks");
+    let now = parse_iso("2025-11-24T16:01:00Z").unwrap();
+    let child = "00000000-0000-4000-8000-000000000003";
+    let hooks = setup
+        .dir
+        .join("pulse")
+        .join("sessions")
+        .join(format!("copilot-{child}.hooks.jsonl"));
+    append(
+        &hooks,
+        &format!(
+            "{{\"v\":1,\"t\":{now},\"runtime\":\"copilot\",\"session_id\":\"{child}\",\"state\":\"done\"}}\n"
+        ),
+    );
+    let events = setup.copilot_dir(VSCODE_ID).join("events.jsonl");
+    append(
+        &events,
+        "{\"type\":\"user.message\",\"data\":{\"content\":\"Run a task\"}}\n",
+    );
+    let mut engine = setup.engine();
+    engine.start(now);
+    assert_eq!(engine.model.rows(now, 0.0).len(), 2);
+
+    for (kind, time) in [
+        ("subagent.started", now + 10.0),
+        ("subagent.completed", now + 20.0),
+    ] {
+        append(
+            &events,
+            &format!(
+                "{{\"type\":\"{kind}\",\"agentId\":\"{child}\",\"data\":{{\"toolCallId\":\"task\"}}}}\n"
+            ),
+        );
+        engine.poll(time);
+        let rows = engine.model.rows(time, 0.0);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].key, key(Runtime::Copilot, VSCODE_ID));
+    }
+    let mut restarted = setup.engine();
+    restarted.start(now);
+    assert_eq!(restarted.model.rows(now, 0.0).len(), 1);
+}
+
+#[test]
 fn copilot_polled_log_recreated_between_size_check_and_root_scan_is_reread() {
     let setup = Setup::new("copilot-polled-replacement");
     let now = parse_iso("2025-11-24T16:01:00Z").unwrap();
