@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.1
+
+- Fixed a phantom Copilot session that appeared under the project name when a subagent sent hooks under its own ID. Pulse now shows only the parent conversation, even after the subagent finishes.
+
 ## 1.5.0
 
 - Includes the changes of 1.4.0 below (FreeHand sessions), which was not released on its own.

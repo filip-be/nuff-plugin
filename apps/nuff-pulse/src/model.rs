@@ -12,7 +12,7 @@ use crate::copilot::{self, CopilotLog, LockProcess, PROVISIONAL_DONE_DELAY, Work
 use crate::freehand::{self, FreehandLog};
 use crate::pulse::{HookState, LiveCost};
 use crate::util;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// A session counts as active this long after its last write or hook event.
 pub const ACTIVE_WINDOW: f64 = 2.0 * 3600.0;
@@ -460,6 +460,13 @@ impl Model {
     /// Rows of active sessions and of sessions active since `today`, most
     /// urgent first.
     pub fn rows(&self, now: f64, today: f64) -> Vec<Row> {
+        // Copilot can emit hooks under a subagent's ID instead of the parent's.
+        let subagents: HashSet<_> = self
+            .sessions
+            .iter()
+            .filter_map(|(k, s)| Some((&k.origin, s.copilot.as_ref()?)))
+            .flat_map(|(origin, log)| log.subagent_ids.iter().map(move |id| (origin, id)))
+            .collect();
         let mut rows: Vec<Row> = self
             .sessions
             .iter()
@@ -471,8 +478,13 @@ impl Model {
                     || s.freehand.is_some()
                     || s.hooks.last_t.is_some()
             })
-            .filter(|(_, s)| {
-                !s.copilot_log_missing && s.copilot.as_ref().is_none_or(|l| l.has_conversation)
+            .filter(|(k, s)| {
+                k.runtime != Runtime::Copilot
+                    || (!s.copilot_log_missing
+                        && s.copilot.as_ref().map_or_else(
+                            || !subagents.contains(&(&k.origin, &k.id)),
+                            |l| l.has_conversation,
+                        ))
             })
             // FreeHand creates the folder when it starts, before any message.
             .filter(|(k, s)| {

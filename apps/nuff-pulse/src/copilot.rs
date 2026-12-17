@@ -20,6 +20,9 @@ pub(crate) const HISTORY_RECORDS: &[&str] = &[
     "\"session.shutdown\"",
     "\"user.message\"",
     "\"assistant.message\"",
+    "\"subagent.started\"",
+    "\"subagent.completed\"",
+    "\"subagent.failed\"",
 ];
 
 #[derive(Debug, Clone, Default)]
@@ -158,6 +161,8 @@ pub struct CopilotLog {
     open_permissions: HashSet<String>,
     open_asks: HashSet<String>,
     subagents: HashSet<String>,
+    /// Hook session IDs, retained after the corresponding tool calls finish.
+    pub(crate) subagent_ids: HashSet<String>,
     turn_requested_tools: bool,
     /// The current turn wrote an `assistant.message`.
     turn_has_message: bool,
@@ -273,6 +278,9 @@ impl CopilotLog {
             self.last_write_t = Some(self.last_write_t.map_or(t, |x| x.max(t)));
         }
         let sub = is_subagent(v, data);
+        if let Some(id) = util::s(v, "agentId") {
+            self.subagent_ids.insert(id.to_owned());
+        }
         self.apply_cost(kind, data, sub);
 
         // Thread-independent: subagent lifecycle and user prompts.
