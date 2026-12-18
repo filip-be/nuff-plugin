@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.2
 
 - FreeHand sessions now show reported prompt-cache expiry, an estimated five-minute countdown for Anthropic (refreshed by successful keepalives), or `unknown` when the provider does not report a lifetime. A model switch or compaction clears the countdown until the next main request.
 - FreeHand sessions on GitHub Copilot prefer billed AI credits, converted to dollars, over the API list-price estimate. If the credit total is incomplete, Pulse uses the estimate when available.
