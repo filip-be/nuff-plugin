@@ -15,6 +15,8 @@ use serde_json::Value;
 
 /// Statuses that end a turn without anything to report.
 const IDLE: &[&str] = &["idle", "replied", "done"];
+pub const ANTHROPIC_CACHE_TTL: f64 = 300.0;
+pub const CACHE_RECORDS: &[&str] = &["\"kind\": \"model_call\"", "\"kind\": \"cache_keepalive\""];
 
 /// `session.json`.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -47,6 +49,7 @@ impl Info {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Config {
     pub model: Option<String>,
+    pub provider: Option<String>,
     pub reasoning_effort: Option<String>,
     pub context_window: Option<u64>,
 }
@@ -56,6 +59,7 @@ impl Config {
         let v: Value = serde_json::from_str(text).ok()?;
         v.is_object().then(|| Config {
             model: util::s(&v, "model").map(str::to_string),
+            provider: util::s(&v, "provider").map(str::to_string),
             reasoning_effort: util::s(&v, "reasoning_effort").map(str::to_string),
             context_window: util::u(&v, "context_window").filter(|&n| n > 0),
         })
@@ -73,6 +77,8 @@ pub struct Meta {
     /// Running total; meaningful only when `cost_known`.
     pub cost_usd: Option<f64>,
     pub cost_known: bool,
+    /// Complete Copilot billing total, in billionths of an AI credit.
+    pub nano_aiu: Option<u64>,
     pub finish_summary: Option<String>,
     /// Modification time of the file when read.
     pub mtime: f64,
@@ -88,6 +94,7 @@ impl Meta {
             cost_usd: util::f(&v, "cost_usd"),
             // FreeHand reads a missing flag as known.
             cost_known: v.get("cost_known").and_then(Value::as_bool) != Some(false),
+            nano_aiu: util::u(&v, "nano_aiu"),
             finish_summary: util::s(&v, "finish_summary").map(|s| short(s, 200)),
             mtime,
         })
@@ -144,6 +151,20 @@ pub fn task_prompt(text: &str) -> Option<String> {
     (!t.is_empty()).then(|| t.to_string())
 }
 
+pub enum Cache {
+    Exact(f64),
+    Estimated(f64),
+    Unknown,
+}
+
+#[derive(Debug, Clone)]
+struct CacheRequest {
+    model: Option<String>,
+    expires: Option<f64>,
+    completed: Option<f64>,
+    estimated_base: Option<f64>,
+}
+
 /// What `log/journal.jsonl` tells: prompts, the running command, the model
 /// and the state of the current turn.
 #[derive(Debug, Clone, Default)]
@@ -155,6 +176,7 @@ pub struct FreehandLog {
     pub has_conversation: bool,
     /// Model of the last call.
     pub model: Option<String>,
+    cache_request: Option<CacheRequest>,
     pub last_write_t: Option<f64>,
     /// `ts` of the last turn record.
     pub last_turn_t: Option<f64>,
@@ -181,6 +203,25 @@ impl FreehandLog {
         self.open_tool.as_deref()
     }
 
+    pub fn cache(&self, config: Option<&Config>) -> Option<Cache> {
+        let request = self.cache_request.as_ref()?;
+        let configured_model = config.and_then(|c| c.model.as_deref());
+        if let (Some(configured), Some(requested)) = (configured_model, request.model.as_deref())
+            && configured != requested
+        {
+            return None;
+        }
+        if let Some(expires) = request.expires {
+            return Some(Cache::Exact(expires));
+        }
+        if config.and_then(|c| c.provider.as_deref()) == Some("anthropic")
+            && let Some(base) = request.estimated_base
+        {
+            return Some(Cache::Estimated(base + ANTHROPIC_CACHE_TTL));
+        }
+        Some(Cache::Unknown)
+    }
+
     /// Called between the head and the tail of a journal whose middle was
     /// skipped: a call in the head may have ended in the middle.
     pub fn forget_open(&mut self) {
@@ -197,6 +238,7 @@ impl FreehandLog {
             self.last_write_t = Some(self.last_write_t.map_or(t, |x| x.max(t)));
         }
         let flag = |k: &str| v.get(k).and_then(Value::as_bool) == Some(true);
+        self.apply_cache(v, kind, t);
         // Records that belong to a turn; `!command` output shared between
         // turns, compaction calls, rewinds and edits do not.
         let turn_record = match kind {
@@ -267,6 +309,44 @@ impl FreehandLog {
         }
     }
 
+    pub fn apply_cache_line(&mut self, line: &str) {
+        if let Ok(v) = serde_json::from_str::<Value>(line)
+            && let Some(kind) = util::s(&v, "kind")
+        {
+            self.apply_cache(&v, kind, util::f(&v, "ts"));
+        }
+    }
+
+    fn apply_cache(&mut self, v: &Value, kind: &str, t: Option<f64>) {
+        match kind {
+            // Compaction rewrites the prefix; neither the old main cache nor
+            // the compactor's cache applies to the next main request.
+            "model_call" if util::s(v, "purpose") == Some("compaction") => {
+                self.cache_request = None;
+            }
+            "model_call" if util::s(v, "purpose").is_none() => {
+                self.cache_request = Some(CacheRequest {
+                    model: util::s(v, "request_model")
+                        .or_else(|| util::s(v, "model"))
+                        .map(str::to_string),
+                    expires: util::f(v, "cache_expires_at"),
+                    completed: t,
+                    estimated_base: t
+                        .map(|t| t - util::f(v, "latency_s").filter(|&s| s >= 0.0).unwrap_or(0.0)),
+                });
+            }
+            "cache_keepalive" if v.get("ok").and_then(Value::as_bool) == Some(true) => {
+                if let (Some(t), Some(request)) = (t, self.cache_request.as_mut())
+                    && request.completed.is_none_or(|completed| t >= completed)
+                    && request.estimated_base.is_none_or(|base| t >= base)
+                {
+                    request.estimated_base = Some(t);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn set(&mut self, t: Option<f64>, state: State, reason: Option<&str>, detail: Option<String>) {
         let Some(t) = t else { return };
         if self.sig.as_ref().is_some_and(|s| t < s.t) {
@@ -295,6 +375,35 @@ pub fn label() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_optional_provider_and_billing_total() {
+        assert_eq!(
+            Config::parse(r#"{"provider":"copilot"}"#)
+                .unwrap()
+                .provider
+                .as_deref(),
+            Some("copilot")
+        );
+        assert_eq!(Config::parse("{}").unwrap().provider, None);
+        let meta = Meta::parse(r#"{"cost_known":false,"nano_aiu":1625100000}"#, 0.0).unwrap();
+        assert!(!meta.cost_known);
+        assert_eq!(meta.nano_aiu, Some(1_625_100_000));
+        for text in ["{}", r#"{"nano_aiu":null}"#, r#"{"nano_aiu":"1625100000"}"#] {
+            let meta = Meta::parse(text, 0.0).unwrap();
+            assert!(meta.cost_known);
+            assert_eq!(meta.nano_aiu, None);
+        }
+    }
+
+    #[test]
+    fn latest_main_call_drops_previous_exact_expiry() {
+        let mut log = FreehandLog::new();
+        log.apply_line(r#"{"kind":"model_call","model":"claude","cache_expires_at":400.25}"#);
+        assert!(matches!(log.cache(None), Some(Cache::Exact(400.25))));
+        log.apply_line(r#"{"kind":"model_call","model":"claude","cache_expires_at":null}"#);
+        assert!(matches!(log.cache(None), Some(Cache::Unknown)));
+    }
 
     struct Fixture {
         info: Info,

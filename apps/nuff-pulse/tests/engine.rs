@@ -1051,6 +1051,12 @@ impl Fh {
     fn journal(&self) -> PathBuf {
         self.dir.join("log").join("journal.jsonl")
     }
+    fn config(&self, model: &str, provider: &str) {
+        write_json(
+            &self.dir.join("config.json"),
+            &serde_json::json!({"model": model, "provider": provider}),
+        );
+    }
     fn add(&self, ts: f64, turn: u64, kind: &str, extra: serde_json::Value) {
         append(&self.journal(), &record(ts, turn, kind, extra));
     }
@@ -1111,10 +1117,7 @@ fn freehand_interactive_session() {
     assert_eq!(r.effort.as_deref(), Some("high"));
     assert_eq!(r.context_window, Some(400_000));
     assert_eq!(r.resume_command, format!("freehand --resume {FH_ID}"));
-    assert_eq!(
-        (r.cache_expires, r.cache_unknown, r.focus_pid),
-        (None, false, None)
-    );
+    assert!(!r.cache_unknown);
 
     // A bash call that never gets a result (rejected arguments) stops being
     // the activity at the next model call.
@@ -1122,7 +1125,7 @@ fn freehand_interactive_session() {
         t0 + 3.0,
         1,
         "model_call",
-        serde_json::json!({"model": "gpt-6-mini", "input_tokens": 900}),
+        serde_json::json!({"model": "gpt-6-mini", "request_model": "gpt-6", "input_tokens": 900}),
     );
     fh.add(
         t0 + 3.0,
@@ -1135,6 +1138,10 @@ fn freehand_interactive_session() {
     let r = fh_row(&e, FH_ID, now);
     assert_eq!(r.activity.as_deref(), Some("cargo test --all"));
     assert_eq!(r.model.as_deref(), Some("gpt-6-mini"));
+    assert_eq!(
+        (r.cache_expires, r.cache_unknown, r.focus_pid),
+        (None, true, None)
+    );
     fh.meta(1, "running", None);
     fh.add(
         t0 + 4.0,
@@ -1205,6 +1212,158 @@ fn freehand_interactive_session() {
         e.model.sessions[&r.key].live,
         nuff_pulse::model::Liveness::Unknown
     );
+}
+
+#[test]
+fn freehand_exact_cache_model_switch_and_compaction() {
+    let setup = Setup::new("freehand-exact-cache");
+    let fh = Fh::new(&setup, FH_ID, true);
+    let now = nuff_pulse::util::now().floor();
+    fh.config("claude-opus-5.5", "copilot");
+    // On startup, the latest request is between the head and a tail
+    // anchored by a newer message that has not received a response.
+    fh.add(
+        now - 6.0,
+        0,
+        "user",
+        serde_json::json!({"text":"x".repeat(70 * 1024)}),
+    );
+    fh.add(
+        now - 5.0,
+        1,
+        "model_call",
+        serde_json::json!({"model":"claude-opus-5.5","cache_expires_at":now + 295.25}),
+    );
+    fh.add(
+        now - 3.0,
+        1,
+        "tool_result",
+        serde_json::json!({"output":"x".repeat(400 * 1024)}),
+    );
+    fh.add(now - 1.0, 1, "user", serde_json::json!({"text":"Next"}));
+    let mut e = setup.engine();
+    e.start(now);
+    let r = fh_row(&e, FH_ID, now);
+    assert_eq!(
+        (r.cache_expires, r.cache_ttl, r.cache_unknown),
+        (Some(now + 295.25), None, false)
+    );
+
+    fh.config("gpt-6", "copilot");
+    e.poll(now + 61.0);
+    let r = fh_row(&e, FH_ID, now + 61.0);
+    assert_eq!((r.cache_expires, r.cache_unknown), (None, false));
+
+    fh.config("claude-opus-5.5", "copilot");
+    fh.add(now + 62.0, 1, "model_call",
+        serde_json::json!({"purpose":"compaction","model":"claude-opus-5.5","cache_expires_at":now + 362.0}));
+    e.poll(now + 122.0);
+    let r = fh_row(&e, FH_ID, now + 122.0);
+    assert_eq!((r.cache_expires, r.cache_unknown), (None, false));
+
+    fh.add(
+        now + 123.0,
+        2,
+        "model_call",
+        serde_json::json!({"model":"claude-opus-5.5","cache_expires_at":now + 423.0}),
+    );
+    e.poll(now + 183.0);
+    let r = fh_row(&e, FH_ID, now + 183.0);
+    assert_eq!(r.cache_expires, Some(now + 423.0));
+}
+
+#[test]
+fn freehand_anthropic_cache_refresh() {
+    let setup = Setup::new("freehand-anthropic");
+    let fh = Fh::new(&setup, FH_ID, true);
+    let now = nuff_pulse::util::now().floor();
+    fh.config("claude-opus-5.5", "anthropic");
+    fh.add(
+        now - 5.0,
+        1,
+        "model_call",
+        serde_json::json!({"model":"claude-opus-5.5","latency_s":10.5}),
+    );
+    let mut e = setup.engine();
+    e.start(now);
+    let r = fh_row(&e, FH_ID, now);
+    assert_eq!(
+        (r.cache_expires, r.cache_ttl, r.cache_unknown),
+        (Some(now + 284.5), Some(300.0), false)
+    );
+
+    fh.add(
+        now + 225.0,
+        1,
+        "cache_keepalive",
+        serde_json::json!({"ok":true,"hit":true}),
+    );
+    fh.add(
+        now + 230.0,
+        1,
+        "cache_keepalive",
+        serde_json::json!({"ok":false,"status":"error"}),
+    );
+    e.poll(now + 231.0);
+    let r = fh_row(&e, FH_ID, now + 231.0);
+    assert_eq!(
+        (r.cache_expires, r.cache_ttl, r.cache_unknown),
+        (Some(now + 525.0), Some(300.0), false)
+    );
+}
+
+#[test]
+fn freehand_unknown_cache_and_billed_cost() {
+    let setup = Setup::new("freehand-credits");
+    let fh = Fh::new(&setup, FH_ID, true);
+    let now = nuff_pulse::util::now().floor();
+    fh.config("gpt-6", "copilot");
+    fh.add(
+        now - 5.0,
+        1,
+        "model_call",
+        serde_json::json!({"model":"gpt-6","nano_aiu":6500000000u64}),
+    );
+    let meta = fh.dir.join(".state").join("meta.json");
+    write_json(
+        &meta,
+        &serde_json::json!({"cost_usd":0.50,"cost_known":false,"nano_aiu":6500000000u64}),
+    );
+    let mut e = setup.engine();
+    e.start(now);
+    let r = fh_row(&e, FH_ID, now);
+    assert_eq!(
+        (r.cache_expires, r.cache_ttl, r.cache_unknown),
+        (None, None, true)
+    );
+    assert_eq!((r.cost.usd, r.cost.nano_aiu), (None, Some(6_500_000_000)));
+    assert_eq!(nuff_pulse::fmt::cost_detail(&r), "$0.07 (6.5 AI credits)");
+
+    write_json(
+        &meta,
+        &serde_json::json!({"cost_usd":0.50,"nano_aiu":6500000000u64}),
+    );
+    e.poll(now + 61.0);
+    let r = fh_row(&e, FH_ID, now + 61.0);
+    assert_eq!(r.cost.usd, Some(0.50));
+    assert_eq!(nuff_pulse::fmt::cost(&r), "$0.07");
+
+    write_json(&meta, &serde_json::json!({"cost_usd":0.50,"nano_aiu":null}));
+    e.poll(now + 122.0);
+    let r = fh_row(&e, FH_ID, now + 122.0);
+    assert_eq!(r.cost.nano_aiu, None);
+    assert_eq!(
+        nuff_pulse::fmt::cost_detail(&r),
+        "$0.50 (API list-price estimate)"
+    );
+
+    write_json(
+        &meta,
+        &serde_json::json!({"cost_usd":0.50,"cost_known":false,"nano_aiu":null}),
+    );
+    e.poll(now + 183.0);
+    let r = fh_row(&e, FH_ID, now + 183.0);
+    assert_eq!(nuff_pulse::fmt::cost_usd(&r), None);
 }
 
 #[test]

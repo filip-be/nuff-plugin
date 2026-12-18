@@ -1,6 +1,6 @@
 //! Text and summaries the UI and the tray show, kept here so they are tested.
 
-use crate::model::{Display, Row};
+use crate::model::{Display, Row, Runtime};
 
 /// `950`, `12k`, `1.2M`.
 pub fn tokens(n: u64) -> String {
@@ -183,12 +183,19 @@ pub fn resume(r: &Row) -> String {
 /// Dollars per GitHub AI credit.
 pub const USD_PER_AI_CREDIT: f64 = 0.01;
 
-/// Cost in dollars: Claude's list-price total, or Copilot's AI credits at
-/// $0.01 each. None when the session's log has no figure yet.
+/// Cost in dollars: billed AI credits at $0.01 each when preferred and
+/// available, otherwise the runtime's dollar total.
 pub fn cost_usd(r: &Row) -> Option<f64> {
+    displayed_credits(r)
+        .map(|n| ai_credits(n) * USD_PER_AI_CREDIT)
+        .or(r.cost.usd)
+}
+
+fn displayed_credits(r: &Row) -> Option<u64> {
+    // FreeHand can report both a list-price estimate and actual Copilot billing.
     r.cost
-        .usd
-        .or_else(|| r.cost.nano_aiu.map(|n| ai_credits(n) * USD_PER_AI_CREDIT))
+        .nano_aiu
+        .filter(|_| r.key.runtime == Runtime::Freehand || r.cost.usd.is_none())
 }
 
 /// [`cost_usd`] as `$3.42`; empty when there is no figure yet.
@@ -212,8 +219,11 @@ fn usd(v: f64) -> String {
 
 /// The cost with Copilot's AI credits spelled out, for the detail pane.
 pub fn cost_detail(r: &Row) -> String {
-    match (r.cost.usd, r.cost.nano_aiu) {
-        (None, Some(n)) => format!("{} ({:.1} AI credits)", cost(r), ai_credits(n)),
+    match displayed_credits(r) {
+        Some(n) => format!("{} ({:.1} AI credits)", cost(r), ai_credits(n)),
+        None if r.key.runtime == Runtime::Freehand && r.cost.usd.is_some() => {
+            format!("{} (API list-price estimate)", cost(r))
+        }
         _ => cost(r),
     }
 }
