@@ -491,7 +491,7 @@ impl Engine {
                     s.freehand_missing = false;
                     let log = s.freehand.get_or_insert_with(FreehandLog::new);
                     chunk.head.iter().for_each(|l| log.apply_line(l));
-                    chunk.middle.iter().for_each(|l| log.apply_line(l));
+                    chunk.middle.iter().for_each(|l| log.apply_cache_line(l));
                     if chunk.skipped {
                         log.forget_open();
                     }
@@ -669,6 +669,7 @@ impl Engine {
                 tailer: Some(
                     Tailer::with_anchors(path, anchors(fref)).with_history(match fref {
                         FileRef::CopilotEvents(_) => HISTORY_RECORDS,
+                        FileRef::FreehandJournal(_) => freehand::CACHE_RECORDS,
                         _ => &[],
                     }),
                 ),

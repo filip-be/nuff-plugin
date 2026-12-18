@@ -690,6 +690,15 @@ impl Model {
                     r.activity = l.activity().map(str::to_string);
                     r.last_prompt = l.last_prompt.clone();
                     r.model = l.model.clone();
+                    match l.cache(cfg) {
+                        Some(freehand::Cache::Exact(expires)) => r.cache_expires = Some(expires),
+                        Some(freehand::Cache::Estimated(expires)) => {
+                            r.cache_expires = Some(expires);
+                            r.cache_ttl = Some(freehand::ANTHROPIC_CACHE_TTL);
+                        }
+                        Some(freehand::Cache::Unknown) => r.cache_unknown = true,
+                        None => {}
+                    }
                 }
                 if r.last_prompt.is_none() {
                     r.last_prompt = task.map(|t| util::short(t, 200));
@@ -701,6 +710,7 @@ impl Model {
                 if let Some(m) = meta {
                     r.context = m.last_context_tokens.filter(|&n| n > 0);
                     r.cost.usd = m.cost_usd.filter(|_| m.cost_known);
+                    r.cost.nano_aiu = m.nano_aiu;
                 }
                 r.context_window = self
                     .config

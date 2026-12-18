@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.2
+
+- FreeHand sessions now show reported prompt-cache expiry, an estimated five-minute countdown for Anthropic (refreshed by successful keepalives), or `unknown` when the provider does not report a lifetime. A model switch or compaction clears the countdown until the next main request.
+- FreeHand sessions on GitHub Copilot prefer billed AI credits, converted to dollars, over the API list-price estimate. If the credit total is incomplete, Pulse uses the estimate when available.
+
 ## 1.5.1
 
 - Fixed a phantom Copilot session that appeared under the project name when a subagent sent hooks under its own ID. Pulse now shows only the parent conversation, even after the subagent finishes.
