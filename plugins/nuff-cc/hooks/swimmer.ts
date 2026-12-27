@@ -1,5 +1,5 @@
 // Dumb swimmer: keeps the agent aware of its context size and nudges it to
-// hand off before its work degrades. Pure logic first, then the hooks.
+// delegate to subagents, then to hand off, before its work degrades. Pure logic first, then the hooks.
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, PromptSubmitInput } from 'claude-code'
 
@@ -37,8 +37,11 @@ export function driftNudge(tokens: number): string {
   return (
     `nuff-cc: your context size is ${formatTokens(tokens)} tokens, past ${formatTokens(DRIFT_TOKENS)}: ` +
     `you are in the Drift zone, heading toward the Dumb zone at ${formatTokens(DUMB_TOKENS)}, ` +
-    'where your work degrades. Steer toward a stopping point: finish what you are doing and do ' +
-    'not start large new work in this session.'
+    'where your work degrades. Keep going until the task is done, but stop your context from growing ' +
+    'much further: from now on, delegate the remaining work to subagents, except for small steps that ' +
+    'add little to your context. Give each subagent a self-contained brief and ask for a short report ' +
+    'back; keep the coordination, the decisions and checking the results for yourself. You do not need ' +
+    'to ask the user before delegating, and do not stop or hand off because of your context size yet.'
   )
 }
 

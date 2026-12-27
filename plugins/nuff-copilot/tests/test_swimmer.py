@@ -76,6 +76,8 @@ class PureSwimmerTests(unittest.TestCase):
         _, nudge = swimmer.swim(swimmer.CLEAR, 260_000)
         self.assertIn("Drift zone", nudge)
         self.assertIn("260k", nudge)
+        self.assertIn("Keep going until the task is done", nudge)
+        self.assertIn("delegate the remaining work to subagents", nudge)
         self.assertIn("nuff-copilot:", nudge)
 
         self.assertEqual(self._run_sequence([260_000, 270_000, 340_000])[1], [0])

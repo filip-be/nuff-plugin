@@ -114,14 +114,14 @@ _Avoid_: redirect, intercept
 
 ## Dumb swimmer
 
-A feature (mod in `nuff-cc`, hooks in `nuff-copilot`) that keeps the agent aware of its context size and gets it to hand off before its work degrades.
+A feature (mod in `nuff-cc`, hooks in `nuff-copilot`) that keeps the agent aware of its context size and gets it to delegate to subagents, then to hand off, before its work degrades.
 
 **Context size**:
 The input tokens the main conversation's next request re-sends; subagents' contexts are not counted.
 _Avoid_: tokens, usage
 
 **Drift zone**:
-The context size at which the agent is heading toward the Dumb zone: it should steer toward a stopping point and not start large new work.
+The context size at which the agent is heading toward the Dumb zone: it should keep going until the task is done, but delegate the remaining work to subagents.
 _Avoid_: warning zone, shallows
 
 **Dumb zone**:

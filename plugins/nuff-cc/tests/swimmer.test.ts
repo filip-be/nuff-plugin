@@ -39,6 +39,8 @@ describe('swim', () => {
     const first = swim(CLEAR, 260_000)
     expect(first.nudge).toContain('Drift zone')
     expect(first.nudge).toContain('260k')
+    expect(first.nudge).toContain('Keep going until the task is done')
+    expect(first.nudge).toContain('delegate the remaining work to subagents')
 
     expect(run([260_000, 270_000, 340_000]).nudged).toEqual([0])
     expect(run([260_000, 270_000, 50_000, 280_000]).nudged).toEqual([0, 3])
