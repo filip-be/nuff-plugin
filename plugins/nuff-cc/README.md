@@ -58,14 +58,14 @@ Limitations:
 
 ### Dumb swimmer
 
-The agent swims through its session until its context grows so large that its work degrades: the **Dumb zone**. This mod keeps the agent aware of where it is and gets it to stop and hand off before then. It works everywhere Claude Code runs mods (terminal, desktop, VS Code).
+The agent swims through its session until its context grows so large that its work degrades: the **Dumb zone**. This mod keeps the agent aware of where it is and gets it to delegate to subagents, so it can finish without you stepping in, and to stop and hand off if its context still grows too large. It works everywhere Claude Code runs mods (terminal, desktop, VS Code).
 
 The **context size** is the figure the status line shows: the input tokens the main conversation's next request re-sends. Subagents have contexts of their own and are not counted.
 
 | Zone | Context size | What the agent is told |
 | ---- | ------------ | ---------------------- |
 | clear | under 250k, or not known yet | nothing |
-| **Drift zone** | 250k and over | it is heading toward the Dumb zone: steer toward a stopping point and don't start large new work |
+| **Drift zone** | 250k and over | it is heading toward the Dumb zone: keep going until the task is done, but delegate the remaining work to subagents so the context stops growing |
 | **Dumb zone** | 350k and over | stop at the next safe point, write a Handoff, then stop and offer you `/clear` |
 
 The thresholds are absolute: the window's size does not change them. They are the status line's warning and error figures, but the status line also colours at 60% and 80% of the window, and the nudges ignore that rule.

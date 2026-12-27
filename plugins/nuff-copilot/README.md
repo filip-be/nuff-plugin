@@ -4,14 +4,14 @@ Good enough hooks for **GitHub Copilot only** (Copilot CLI and the GitHub Copilo
 
 ## Dumb swimmer
 
-The agent swims through its session until its context grows so large that its work degrades: the **Dumb zone**. This plugin keeps the agent aware of where it is and gets it to stop and hand off before then.
+The agent swims through its session until its context grows so large that its work degrades: the **Dumb zone**. This plugin keeps the agent aware of where it is and gets it to delegate to subagents, so it can finish without you stepping in, and to stop and hand off if its context still grows too large.
 
 The **context size** is the input tokens the main conversation's last request sent (`session.usage_record` → `data.usage.inputTokens` in `~/.copilot/session-state/<sessionId>/events.jsonl`, or under `$COPILOT_HOME` when set). Subagents have contexts of their own and are not counted.
 
 | Zone | Context size | What the agent is told |
 | ---- | ------------ | ---------------------- |
 | clear | under 250k, or not known yet | nothing |
-| **Drift zone** | 250k and over | it is heading toward the Dumb zone: steer toward a stopping point and don't start large new work |
+| **Drift zone** | 250k and over | it is heading toward the Dumb zone: keep going until the task is done, but delegate the remaining work to subagents so the context stops growing |
 | **Dumb zone** | 350k and over | stop at the next safe point, write a Handoff, then stop and offer you `/clear` |
 
 The thresholds are absolute: the model's context window size does not change them.
